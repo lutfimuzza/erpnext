@@ -352,7 +352,6 @@ export class StokOpnameController {
           barang: { select: { id: true, sku: true, nama: true } },
         },
         orderBy: { id: 'desc' },
-        take: 100,
       }),
       this.prisma.stokOpnameDetail.findMany({
         where: { stokOpnameId: id },
@@ -890,13 +889,19 @@ export class StokOpnameController {
         throw new BadRequestException('Tidak ada data scan untuk disubmit');
       }
 
+      // Akumulasi qty per barangId agar di Review Input langsung tampil total qty (mis. 3, bukan 1, 1, 1)
+      const qtyByBarang = new Map<number, number>();
+      for (const s of scans) {
+        qtyByBarang.set(s.barangId, (qtyByBarang.get(s.barangId) ?? 0) + s.stokFisik);
+      }
+
       const now = new Date();
       await tx.stokOpnameUserInput.createMany({
-        data: scans.map((s) => ({
+        data: Array.from(qtyByBarang.entries()).map(([barangId, stokFisik]) => ({
           stokOpnameId: id,
           userId: req.user.id,
-          barangId: s.barangId,
-          stokFisik: s.stokFisik,
+          barangId,
+          stokFisik,
           status: StokOpnameInputStatus.pending,
           createdAt: now,
           updatedAt: now,
@@ -907,7 +912,7 @@ export class StokOpnameController {
         where: { stokOpnameId: id, userId: req.user.id },
       });
 
-      return { submittedCount: scans.length };
+      return { submittedCount: qtyByBarang.size };
     });
   }
 

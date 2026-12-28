@@ -533,14 +533,44 @@ export default function StokOpnamePage() {
 
   const addTempScanMutation = { isPending: false };
 
+  const tempQtyTimersRef = useRef<Record<number, ReturnType<typeof setTimeout>>>({});
+
   const updateTempScanMutation = useMutation({
     mutationFn: ({ scanId, stokFisik }: { scanId: number; stokFisik: number }) =>
       apiFetch(`/inventarisasi/stok-opname/temp-scans/${scanId}`, {
         method: 'PATCH',
         body: JSON.stringify({ stokFisik }),
       }),
-    onSuccess: refreshAll,
+    onError: refreshAll,
   });
+
+  const handleTempQtyChange = (scanId: number, nextQty: number) => {
+    const qty = Math.max(1, nextQty);
+    queryClient.setQueriesData<OpnameWorkspaceData>(
+      { queryKey: ['stok-opname-ws', activeId] },
+      (old) => {
+        if (!old) return old;
+        const nextScans = old.tempScans.map((s) =>
+          s.id === scanId ? { ...s, stokFisik: qty } : s,
+        );
+        const totalTempScanQty = nextScans.reduce((acc, s) => acc + s.stokFisik, 0);
+        return {
+          ...old,
+          tempScans: nextScans,
+          summary: {
+            ...old.summary,
+            totalTempScanQty,
+          },
+        };
+      },
+    );
+    if (tempQtyTimersRef.current[scanId]) {
+      clearTimeout(tempQtyTimersRef.current[scanId]);
+    }
+    tempQtyTimersRef.current[scanId] = setTimeout(() => {
+      updateTempScanMutation.mutate({ scanId, stokFisik: qty });
+    }, 300);
+  };
 
   const deleteTempScanMutation = useMutation({
     mutationFn: (scanId: number) =>
@@ -758,7 +788,15 @@ export default function StokOpnamePage() {
                   <button
                     type="button"
                     disabled={submitInputMutation.isPending}
-                    onClick={() => submitInputMutation.mutate()}
+                    onClick={() => {
+                      if (
+                        confirm(
+                          `Kirim ${summary?.tempScansCount ?? 0} hasil scan (${summary?.totalTempScanQty ?? 0} pcs) ke Review Input Staf?`,
+                        )
+                      ) {
+                        submitInputMutation.mutate();
+                      }
+                    }}
                     className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800"
                   >
                     <Send className="h-3.5 w-3.5" />
@@ -770,7 +808,15 @@ export default function StokOpnamePage() {
                   <button
                     type="button"
                     disabled={approveAndFinalizeMutation.isPending}
-                    onClick={() => approveAndFinalizeMutation.mutate()}
+                    onClick={() => {
+                      if (
+                        confirm(
+                          'Setujui semua input staf, selesaikan tahap scan, dan lanjut ke Review Analisis & Selisih?',
+                        )
+                      ) {
+                        approveAndFinalizeMutation.mutate();
+                      }
+                    }}
                     className="inline-flex items-center gap-1.5 rounded-xl bg-amber-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-amber-700"
                   >
                     <CheckCircle2 className="h-3.5 w-3.5" />
@@ -782,7 +828,15 @@ export default function StokOpnamePage() {
                   <button
                     type="button"
                     disabled={finalizeMutation.isPending}
-                    onClick={() => finalizeMutation.mutate()}
+                    onClick={() => {
+                      if (
+                        confirm(
+                          'Selesaikan tahap scan dan lanjut ke Review Analisis & Selisih?',
+                        )
+                      ) {
+                        finalizeMutation.mutate();
+                      }
+                    }}
                     className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50"
                   >
                     Selesai Scan → Review Analisis & Selisih
@@ -1063,7 +1117,15 @@ export default function StokOpnamePage() {
                   <button
                     type="button"
                     disabled={submitInputMutation.isPending}
-                    onClick={() => submitInputMutation.mutate()}
+                    onClick={() => {
+                      if (
+                        confirm(
+                          `Kirim ${ws?.tempScans.length ?? 0} hasil scan ke Review Input Staf?`,
+                        )
+                      ) {
+                        submitInputMutation.mutate();
+                      }
+                    }}
                     className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
                   >
                     <Send className="h-3.5 w-3.5" />
@@ -1135,10 +1197,7 @@ export default function StokOpnamePage() {
                                   type="button"
                                   disabled={!isCollecting || s.stokFisik <= 1}
                                   onClick={() =>
-                                    updateTempScanMutation.mutate({
-                                      scanId: s.id,
-                                      stokFisik: Math.max(1, s.stokFisik - 1),
-                                    })
+                                    handleTempQtyChange(s.id, Math.max(1, s.stokFisik - 1))
                                   }
                                   className="rounded-lg border border-slate-200 p-1 hover:bg-slate-100 disabled:opacity-40"
                                 >
@@ -1151,22 +1210,14 @@ export default function StokOpnamePage() {
                                   value={s.stokFisik}
                                   onChange={(e) => {
                                     const val = Math.max(1, Number(e.target.value) || 1);
-                                    updateTempScanMutation.mutate({
-                                      scanId: s.id,
-                                      stokFisik: val,
-                                    });
+                                    handleTempQtyChange(s.id, val);
                                   }}
                                   className="w-16 rounded-lg border border-slate-200 px-1.5 py-1 text-center font-bold text-slate-900 outline-none focus:border-amber-400 disabled:bg-slate-50"
                                 />
                                 <button
                                   type="button"
                                   disabled={!isCollecting}
-                                  onClick={() =>
-                                    updateTempScanMutation.mutate({
-                                      scanId: s.id,
-                                      stokFisik: s.stokFisik + 1,
-                                    })
-                                  }
+                                  onClick={() => handleTempQtyChange(s.id, s.stokFisik + 1)}
                                   className="rounded-lg border border-slate-200 p-1 hover:bg-slate-100 disabled:opacity-40"
                                 >
                                   <Plus className="h-3.5 w-3.5" />
@@ -2026,7 +2077,15 @@ export default function StokOpnamePage() {
                 <button
                   type="button"
                   disabled={approveAllInputsMutation.isPending}
-                  onClick={() => approveAllInputsMutation.mutate()}
+                  onClick={() => {
+                    if (
+                      confirm(
+                        `Setujui semua ${ws?.pendingInputs.length ?? 0} input staf dan gabungkan ke stok fisik opname?`,
+                      )
+                    ) {
+                      approveAllInputsMutation.mutate();
+                    }
+                  }}
                   className="rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-700"
                 >
                   Setujui Semua Input ({ws?.pendingInputs.length})
