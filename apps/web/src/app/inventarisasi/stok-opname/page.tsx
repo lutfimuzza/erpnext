@@ -103,8 +103,12 @@ interface OpnameWorkspaceData {
     matchedCount: number;
     plusCount: number;
     minusCount: number;
+    plusQty?: number;
+    minusQty?: number;
+    totalSelisihQty?: number;
     plusValue: number;
     minusValue: number;
+    totalSelisihValue?: number;
     tempScansCount: number;
     totalTempScanQty: number;
     pendingInputsCount: number;
@@ -1453,6 +1457,60 @@ export default function StokOpnamePage() {
 
           return (
           <div className="space-y-3">
+            {summary && (
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <div className="rounded-2xl border border-slate-200/80 bg-white p-3.5 shadow-sm">
+                  <div className="text-[11px] font-medium text-slate-500">Barang Berselisih</div>
+                  <div className="mt-1 text-lg font-bold text-slate-900">
+                    {summary.totalSelisihItems.toLocaleString('id-ID')} item
+                  </div>
+                  <div className="mt-0.5 text-[11px] text-slate-500">
+                    <span className="text-emerald-700 font-medium">
+                      Lebih: {summary.plusCount}
+                    </span>{' '}
+                    ·{' '}
+                    <span className="text-rose-700 font-medium">
+                      Kurang: {summary.minusCount}
+                    </span>
+                  </div>
+                </div>
+                <div className="rounded-2xl border border-amber-200/70 bg-amber-50/40 p-3.5 shadow-sm">
+                  <div className="text-[11px] font-medium text-amber-800">Jumlah Qty Selisih</div>
+                  <div className="mt-1 text-lg font-bold text-amber-950">
+                    {(summary.totalSelisihQty ?? 0).toLocaleString('id-ID')} pcs
+                  </div>
+                  <div className="mt-0.5 text-[11px] text-slate-600">
+                    <span className="text-emerald-700 font-medium">
+                      +{summary.plusQty ?? 0}
+                    </span>{' '}
+                    ·{' '}
+                    <span className="text-rose-700 font-medium">
+                      -{summary.minusQty ?? 0}
+                    </span>
+                  </div>
+                </div>
+                <div className="rounded-2xl border border-rose-200/70 bg-rose-50/40 p-3.5 shadow-sm">
+                  <div className="text-[11px] font-medium text-rose-700">
+                    Nilai Selisih (Harga Jual)
+                  </div>
+                  <div className="mt-1 text-lg font-bold text-rose-900">
+                    {formatRp(
+                      summary.totalSelisihValue ?? summary.plusValue + summary.minusValue,
+                    )}
+                  </div>
+                  <div className="mt-0.5 text-[11px] text-slate-600">
+                    <span className="text-emerald-700 font-medium">
+                      +{formatRp(summary.plusValue)}
+                    </span>{' '}
+                    ·{' '}
+                    <span className="text-rose-700 font-medium">
+                      -{formatRp(summary.minusValue)}
+                    </span>
+                  </div>
+                </div>
+              </div>
+            )}
+
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200/80 bg-white p-3.5 shadow-sm">
               <div className="relative flex-1 min-w-[200px]">
                 <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />

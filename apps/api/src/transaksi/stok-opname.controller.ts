@@ -362,6 +362,8 @@ export class StokOpnameController {
     let matchedCount = 0;
     let plusCount = 0;
     let minusCount = 0;
+    let plusQty = 0;
+    let minusQty = 0;
     let plusValue = 0;
     let minusValue = 0;
     for (const row of allStats) {
@@ -369,9 +371,11 @@ export class StokOpnameController {
       if (row.selisih === 0) matchedCount += 1;
       else if (row.selisih > 0) {
         plusCount += 1;
+        plusQty += row.selisih;
         plusValue += row.selisih * price;
       } else {
         minusCount += 1;
+        minusQty += Math.abs(row.selisih);
         minusValue += Math.abs(row.selisih) * price;
       }
     }
@@ -390,8 +394,12 @@ export class StokOpnameController {
         matchedCount,
         plusCount,
         minusCount,
+        plusQty,
+        minusQty,
+        totalSelisihQty: plusQty + minusQty,
         plusValue,
         minusValue,
+        totalSelisihValue: plusValue + minusValue,
         tempScansCount: tempScans.length,
         totalTempScanQty: tempScans.reduce((acc, s) => acc + s.stokFisik, 0),
         pendingInputsCount: pendingInputs.length,
