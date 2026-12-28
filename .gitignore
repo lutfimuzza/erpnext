@@ -3,7 +3,12 @@ node_modules
 .turbo
 dist
 build
-uploads
+uploads/*
+!uploads/.gitkeep
+apps/api/uploads/*
+!apps/api/uploads/bukti_transfer/
+apps/api/uploads/bukti_transfer/*
+!apps/api/uploads/bukti_transfer/.gitkeep
 .env
 .env.local
 .env.*.local
