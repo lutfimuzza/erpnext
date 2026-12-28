@@ -696,7 +696,6 @@ export class StokOpnameController {
           where: {
             branchId: opname.branchId,
             hidden: false,
-            jenisBarang: { in: ['single', 'variasi'] },
           },
           select: { id: true, stok: true, hargaBeli: true, hargaJual: true },
         });
@@ -739,7 +738,6 @@ export class StokOpnameController {
       where: {
         branchId: opname.branchId,
         hidden: false,
-        jenisBarang: { in: ['single', 'variasi'] },
       },
       select: { id: true, sku: true, msku: true, nama: true },
       orderBy: { id: 'asc' },
@@ -916,6 +914,54 @@ export class StokOpnameController {
     });
   }
 
+  private async applyPendingInputToDetail(
+    tx: Prisma.TransactionClient,
+    stokOpnameId: number,
+    inp: { barangId: number; stokFisik: number; userId: number },
+    now: Date,
+  ) {
+    const detail = await tx.stokOpnameDetail.findFirst({
+      where: { stokOpnameId, barangId: inp.barangId },
+    });
+    if (detail) {
+      const nextFisik = detail.stokFisik + inp.stokFisik;
+      await tx.stokOpnameDetail.update({
+        where: { id: detail.id },
+        data: {
+          stokFisik: nextFisik,
+          selisih: nextFisik - detail.stokSistem,
+          scannedBy: inp.userId,
+          scannedAt: now,
+          updatedAt: now,
+        },
+      });
+      return;
+    }
+
+    // Jika sesi sudah terlanjur dibuat sebelum master/barang baru masuk snapshot, buat detail baru
+    const barang = await tx.barang.findUnique({
+      where: { id: inp.barangId },
+      select: { id: true, stok: true, hargaBeli: true, hargaJual: true },
+    });
+    if (barang) {
+      await tx.stokOpnameDetail.create({
+        data: {
+          stokOpnameId,
+          barangId: barang.id,
+          stokSistem: barang.stok,
+          stokFisik: inp.stokFisik,
+          selisih: inp.stokFisik - barang.stok,
+          hargaBeli: barang.hargaBeli !== null ? Number(barang.hargaBeli) : 0,
+          hargaJual: Number(barang.hargaJual),
+          scannedBy: inp.userId,
+          scannedAt: now,
+          createdAt: now,
+          updatedAt: now,
+        },
+      });
+    }
+  }
+
   @RequirePermissions('approve_opname', 'approve_stok_opname')
   @Post(':id/approve-all-inputs')
   async approveAllInputs(@Req() req: { user: AuthUser }, @Param('id', ParseIntPipe) id: number) {
@@ -930,22 +976,7 @@ export class StokOpnameController {
 
       const now = new Date();
       for (const inp of pending) {
-        const detail = await tx.stokOpnameDetail.findFirst({
-          where: { stokOpnameId: id, barangId: inp.barangId },
-        });
-        if (detail) {
-          const nextFisik = detail.stokFisik + inp.stokFisik;
-          await tx.stokOpnameDetail.update({
-            where: { id: detail.id },
-            data: {
-              stokFisik: nextFisik,
-              selisih: nextFisik - detail.stokSistem,
-              scannedBy: inp.userId,
-              scannedAt: now,
-              updatedAt: now,
-            },
-          });
-        }
+        await this.applyPendingInputToDetail(tx, id, inp, now);
 
         await tx.stokOpnameUserInput.update({
           where: { id: inp.id },
@@ -1046,22 +1077,7 @@ export class StokOpnameController {
 
       const now = new Date();
       for (const inp of pending) {
-        const detail = await tx.stokOpnameDetail.findFirst({
-          where: { stokOpnameId: id, barangId: inp.barangId },
-        });
-        if (detail) {
-          const nextFisik = detail.stokFisik + inp.stokFisik;
-          await tx.stokOpnameDetail.update({
-            where: { id: detail.id },
-            data: {
-              stokFisik: nextFisik,
-              selisih: nextFisik - detail.stokSistem,
-              scannedBy: inp.userId,
-              scannedAt: now,
-              updatedAt: now,
-            },
-          });
-        }
+        await this.applyPendingInputToDetail(tx, id, inp, now);
         await tx.stokOpnameUserInput.update({
           where: { id: inp.id },
           data: {
