@@ -854,51 +854,104 @@ export class StokOpnameController {
     });
 
     const barangByCode = new Map<string, number>();
+    // Prioritaskan exact SKU dulu agar SKU master tidak tertimpa oleh msku milik variasinya
     for (const b of barangs) {
       barangByCode.set(b.sku.toLowerCase(), b.id);
-      if (b.msku) barangByCode.set(b.msku.toLowerCase(), b.id);
+    }
+    for (const b of barangs) {
+      if (b.msku) {
+        const mskuLower = b.msku.toLowerCase();
+        if (!barangByCode.has(mskuLower)) {
+          barangByCode.set(mskuLower, b.id);
+        }
+      }
     }
 
+    const qtyByBarang = new Map<number, number>();
     let importedCount = 0;
     const skippedSkus: string[] = [];
     const now = new Date();
 
-    await this.prisma.$transaction(async (tx) => {
-      for (const item of dto.items) {
-        const code = item.sku.trim();
-        const barangId = barangByCode.get(code.toLowerCase());
-        if (!barangId) {
-          skippedSkus.push(code);
-          continue;
-        }
-        const existing = await tx.stokOpnameTempScan.findFirst({
-          where: { stokOpnameId: id, userId: req.user.id, barangId },
-        });
-        if (existing) {
-          await tx.stokOpnameTempScan.update({
-            where: { id: existing.id },
-            data: {
-              stokFisik: existing.stokFisik + item.qty,
-              scanTimestamp: now,
-              updatedAt: now,
-            },
-          });
-        } else {
-          await tx.stokOpnameTempScan.create({
-            data: {
-              stokOpnameId: id,
-              userId: req.user.id,
-              barangId,
-              stokFisik: item.qty,
-              scanTimestamp: now,
-              createdAt: now,
-              updatedAt: now,
-            },
-          });
-        }
-        importedCount += 1;
+    for (const item of dto.items) {
+      const code = item.sku.trim();
+      const barangId = barangByCode.get(code.toLowerCase());
+      if (!barangId) {
+        skippedSkus.push(code);
+        continue;
       }
-    });
+      qtyByBarang.set(barangId, (qtyByBarang.get(barangId) ?? 0) + item.qty);
+      importedCount += 1;
+    }
+
+    if (qtyByBarang.size > 0) {
+      const targetBarangIds = Array.from(qtyByBarang.keys());
+      await this.prisma.$transaction(
+        async (tx) => {
+          const existingScans = await tx.stokOpnameTempScan.findMany({
+            where: { stokOpnameId: id, userId: req.user.id, barangId: { in: targetBarangIds } },
+            select: { id: true, barangId: true, stokFisik: true },
+          });
+
+          const existingByBarang = new Map<number, { id: number; stokFisik: number }>();
+          for (const s of existingScans) {
+            if (!existingByBarang.has(s.barangId)) {
+              existingByBarang.set(s.barangId, { id: s.id, stokFisik: s.stokFisik });
+            }
+          }
+
+          const updates: Array<{ id: number; stokFisik: number }> = [];
+          const creates: Array<{
+            stokOpnameId: number;
+            userId: number;
+            barangId: number;
+            stokFisik: number;
+            scanTimestamp: Date;
+            createdAt: Date;
+            updatedAt: Date;
+          }> = [];
+
+          for (const [barangId, qty] of qtyByBarang.entries()) {
+            const existing = existingByBarang.get(barangId);
+            if (existing) {
+              updates.push({ id: existing.id, stokFisik: existing.stokFisik + qty });
+            } else {
+              creates.push({
+                stokOpnameId: id,
+                userId: req.user.id,
+                barangId,
+                stokFisik: qty,
+                scanTimestamp: now,
+                createdAt: now,
+                updatedAt: now,
+              });
+            }
+          }
+
+          const CHUNK_SIZE = 400;
+          for (let i = 0; i < updates.length; i += CHUNK_SIZE) {
+            const chunk = updates.slice(i, i + CHUNK_SIZE);
+            const ids = chunk.map((u) => u.id);
+            const stokFisikCases = Prisma.join(
+              chunk.map((u) => Prisma.sql`WHEN ${u.id} THEN ${u.stokFisik}`),
+              ' ',
+            );
+            await tx.$executeRaw`
+              UPDATE stok_opname_temp_scans
+              SET
+                stok_fisik = CASE id ${stokFisikCases} END,
+                scan_timestamp = ${now},
+                updated_at = ${now}
+              WHERE id IN (${Prisma.join(ids)})
+            `;
+          }
+
+          if (creates.length > 0) {
+            await tx.stokOpnameTempScan.createMany({ data: creates });
+          }
+        },
+        { timeout: 30000 },
+      );
+    }
 
     return { importedCount, skippedSkus };
   }
