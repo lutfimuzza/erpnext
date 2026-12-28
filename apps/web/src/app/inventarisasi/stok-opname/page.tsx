@@ -256,14 +256,19 @@ export default function StokOpnamePage() {
   });
 
   const wsQuery = useQuery({
-    queryKey: ['stok-opname-ws', activeId, detailSearch, diffFilter, detailPage],
+    queryKey: ['stok-opname-ws', activeId, wsTab, detailSearch, diffFilter, detailPage],
     enabled: activeId !== null,
     queryFn: () => {
-      const params = new URLSearchParams();
-      if (detailSearch.trim()) params.set('search', detailSearch.trim());
-      params.set('diffFilter', diffFilter);
-      params.set('page', String(detailPage));
-      params.set('limit', '50');
+      const includeDetails = isAdminOrOwner && wsTab === 'details';
+      const params = new URLSearchParams({
+        includeDetails: includeDetails ? 'true' : 'false',
+      });
+      if (includeDetails) {
+        if (detailSearch.trim()) params.set('search', detailSearch.trim());
+        params.set('diffFilter', diffFilter);
+        params.set('page', String(detailPage));
+        params.set('limit', '50');
+      }
       return apiFetch<OpnameWorkspaceData>(
         `/inventarisasi/stok-opname/${activeId}?${params.toString()}`,
       );
@@ -292,7 +297,16 @@ export default function StokOpnamePage() {
   const scanCatalogQuery = useQuery({
     queryKey: ['opname-scan-catalog', activeId],
     enabled: activeId !== null,
-    staleTime: 5 * 60 * 1000,
+    staleTime: 30 * 60 * 1000,
+    initialData: () => {
+      if (typeof window === 'undefined') return undefined;
+      try {
+        const cached = localStorage.getItem(`opname-catalog-branch-${activeBranchId ?? 1}`);
+        return cached ? (JSON.parse(cached) as ScanCatalogItem[]) : undefined;
+      } catch {
+        return undefined;
+      }
+    },
     queryFn: async () => {
       try {
         const items = await apiFetch<ScanCatalogItem[]>(
@@ -687,19 +701,39 @@ export default function StokOpnamePage() {
   });
 
   function handleDownloadTemplate() {
-    const csv = 'sku,qty\nCONTOH-SKU-001,5\nCONTOH-SKU-002,12\n';
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = 'template-stok-opname.csv';
-    a.click();
-    URL.revokeObjectURL(url);
+    const wsSheet = XLSX.utils.json_to_sheet([
+      { SKU: 'CONTOH-SKU-001', Qty: 5 },
+      { SKU: 'CONTOH-SKU-002', Qty: 12 },
+    ]);
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, wsSheet, 'Template Opname');
+    XLSX.writeFile(wb, 'template-stok-opname.xlsx');
   }
 
-  function handleImportFile(e: React.ChangeEvent<HTMLInputElement>) {
+  async function handleImportFile(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     if (!file) return;
+    if (file.name.toLowerCase().endsWith('.xlsx') || file.name.toLowerCase().endsWith('.xls')) {
+      const buffer = await file.arrayBuffer();
+      const wb = XLSX.read(buffer, { type: 'array' });
+      const firstSheet = wb.Sheets[wb.SheetNames[0]];
+      if (!firstSheet) return;
+      const rows = XLSX.utils.sheet_to_json<Record<string, unknown>>(firstSheet, { defval: '' });
+      const lines: string[] = [];
+      for (const row of rows) {
+        const skuKey = Object.keys(row).find((k) => k.toLowerCase().includes('sku'));
+        const qtyKey = Object.keys(row).find(
+          (k) => k.toLowerCase().includes('qty') || k.toLowerCase().includes('jumlah'),
+        );
+        const sku = skuKey ? String(row[skuKey] ?? '').trim() : '';
+        const qty = qtyKey ? Number(row[qtyKey]) : NaN;
+        if (sku && Number.isFinite(qty) && qty > 0) {
+          lines.push(`${sku},${Math.trunc(qty)}`);
+        }
+      }
+      setImportRaw(lines.join('\n'));
+      return;
+    }
     const reader = new FileReader();
     reader.onload = () => setImportRaw(String(reader.result ?? ''));
     reader.readAsText(file);
@@ -1018,7 +1052,7 @@ export default function StokOpnamePage() {
                       className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
                     >
                       <Download className="h-3.5 w-3.5" />
-                      Template CSV
+                      Template Excel
                     </button>
                     <button
                       type="button"
@@ -1029,7 +1063,7 @@ export default function StokOpnamePage() {
                       className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-700 hover:bg-emerald-100"
                     >
                       <Upload className="h-3.5 w-3.5" />
-                      Import CSV / Excel
+                      Import Excel
                     </button>
                   </div>
                 )}
@@ -2286,7 +2320,7 @@ export default function StokOpnamePage() {
           <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-sm">
             <div className="w-full max-w-lg rounded-2xl bg-white p-5 shadow-2xl">
               <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-                <h2 className="text-base font-bold text-slate-900">Import Stok Fisik (CSV/Excel)</h2>
+                <h2 className="text-base font-bold text-slate-900">Import Stok Fisik (Excel .xlsx)</h2>
                 <button
                   type="button"
                   onClick={() => setImportOpen(false)}
@@ -2297,13 +2331,13 @@ export default function StokOpnamePage() {
               </div>
               <div className="mt-3 space-y-3 text-xs">
                 <p className="text-slate-600">
-                  Upload file <code>.csv</code> atau copy-paste langsung kolom{' '}
-                  <strong>SKU</strong> dan <strong>Qty</strong> dari Excel.
+                  Upload file Excel (<code>.xlsx</code> / <code>.xls</code>) sesuai template, atau
+                  copy-paste kolom <strong>SKU</strong> dan <strong>Qty</strong>.
                 </p>
                 <input
                   type="file"
-                  accept=".csv,.txt"
-                  onChange={handleImportFile}
+                  accept=".xlsx,.xls,.csv,.txt"
+                  onChange={(e) => void handleImportFile(e)}
                   className="block w-full text-xs text-slate-600 file:mr-3 file:rounded-lg file:border-0 file:bg-slate-100 file:px-3 file:py-1.5 file:font-semibold"
                 />
                 <textarea

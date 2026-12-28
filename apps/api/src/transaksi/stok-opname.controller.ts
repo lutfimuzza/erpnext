@@ -127,6 +127,10 @@ function isAdminOrOwner(user?: AuthUser): boolean {
   return role === 'admin' || role === 'owner' || role === 'superadmin';
 }
 
+const NON_ZERO_DETAIL_WHERE: Prisma.StokOpnameDetailWhereInput = {
+  OR: [{ stokSistem: { not: 0 } }, { stokFisik: { not: 0 } }, { selisih: { not: 0 } }],
+};
+
 @Controller('inventarisasi/stok-opname')
 export class StokOpnameController {
   constructor(private readonly prisma: PrismaService) {}
@@ -160,7 +164,13 @@ export class StokOpnameController {
           branch: { select: { id: true, name: true } },
           creator: { select: { id: true, username: true } },
           verifier: { select: { id: true, username: true } },
-          _count: { select: { details: true, tempScans: true, userInputs: true } },
+          _count: {
+            select: {
+              details: { where: NON_ZERO_DETAIL_WHERE },
+              tempScans: true,
+              userInputs: true,
+            },
+          },
         },
         orderBy: [{ tanggal: 'desc' }, { id: 'desc' }],
         skip: (pageNum - 1) * limitNum,
@@ -277,6 +287,7 @@ export class StokOpnameController {
     @Query('search') search?: string,
     @Query('selisihOnly') selisihOnly?: string,
     @Query('diffFilter') diffFilter?: 'all' | 'selisih' | 'plus' | 'minus',
+    @Query('includeDetails') includeDetails = 'true',
     @Query('page') page = '1',
     @Query('limit') limit = '50',
   ) {
@@ -294,42 +305,50 @@ export class StokOpnameController {
     const pageNum = Math.max(1, Number(page) || 1);
     const limitNum = Math.min(200, Math.max(1, Number(limit) || 50));
 
-    const detailWhere: Prisma.StokOpnameDetailWhereInput = { stokOpnameId: id };
-    if (diffFilter === 'selisih' || (!diffFilter && selisihOnly === 'true')) {
-      detailWhere.selisih = { not: 0 };
-    } else if (diffFilter === 'plus') {
-      detailWhere.selisih = { gt: 0 };
-    } else if (diffFilter === 'minus') {
-      detailWhere.selisih = { lt: 0 };
-    }
-    if (search?.trim()) {
-      const q = search.trim();
-      detailWhere.barang = {
-        OR: [{ nama: { contains: q } }, { sku: { contains: q } }, { msku: { contains: q } }],
-      };
+    const skipDetails = includeDetails === 'false';
+    const detailWhere: Prisma.StokOpnameDetailWhereInput = {
+      stokOpnameId: id,
+      ...NON_ZERO_DETAIL_WHERE,
+    };
+    if (!skipDetails) {
+      if (diffFilter === 'selisih' || (!diffFilter && selisihOnly === 'true')) {
+        detailWhere.selisih = { not: 0 };
+      } else if (diffFilter === 'plus') {
+        detailWhere.selisih = { gt: 0 };
+      } else if (diffFilter === 'minus') {
+        detailWhere.selisih = { lt: 0 };
+      }
+      if (search?.trim()) {
+        const q = search.trim();
+        detailWhere.barang = {
+          OR: [{ nama: { contains: q } }, { sku: { contains: q } }, { msku: { contains: q } }],
+        };
+      }
     }
 
     const [details, totalDetails, tempScans, pendingInputs, allStats] = await Promise.all([
-      this.prisma.stokOpnameDetail.findMany({
-        where: detailWhere,
-        include: {
-          barang: {
-            select: {
-              id: true,
-              sku: true,
-              msku: true,
-              nama: true,
-              stok: true,
-              warna: { select: { nama: true } },
-              ukuran: { select: { nama: true } },
+      skipDetails
+        ? Promise.resolve([])
+        : this.prisma.stokOpnameDetail.findMany({
+            where: detailWhere,
+            include: {
+              barang: {
+                select: {
+                  id: true,
+                  sku: true,
+                  msku: true,
+                  nama: true,
+                  stok: true,
+                  warna: { select: { nama: true } },
+                  ukuran: { select: { nama: true } },
+                },
+              },
             },
-          },
-        },
-        orderBy: [{ selisih: 'asc' }, { id: 'asc' }],
-        skip: (pageNum - 1) * limitNum,
-        take: limitNum,
-      }),
-      this.prisma.stokOpnameDetail.count({ where: detailWhere }),
+            orderBy: [{ selisih: 'asc' }, { id: 'asc' }],
+            skip: (pageNum - 1) * limitNum,
+            take: limitNum,
+          }),
+      skipDetails ? Promise.resolve(0) : this.prisma.stokOpnameDetail.count({ where: detailWhere }),
       this.prisma.stokOpnameTempScan.findMany({
         where: { stokOpnameId: id, userId: req.user.id },
         include: {
@@ -353,10 +372,12 @@ export class StokOpnameController {
         },
         orderBy: { id: 'desc' },
       }),
-      this.prisma.stokOpnameDetail.findMany({
-        where: { stokOpnameId: id },
-        select: { selisih: true, hargaJual: true },
-      }),
+      skipDetails
+        ? Promise.resolve([])
+        : this.prisma.stokOpnameDetail.findMany({
+            where: { stokOpnameId: id, ...NON_ZERO_DETAIL_WHERE },
+            select: { selisih: true, hargaJual: true },
+          }),
     ]);
 
     let matchedCount = 0;
@@ -381,10 +402,19 @@ export class StokOpnameController {
     }
 
     // Analisis pergerakan barang sesuai seluruh data transaksi yang ada (sama seperti erp2)
-    const barangIds = details.map((d) => d.barangId);
-    const skus = Array.from(new Set(details.map((d) => d.barang.sku).filter(Boolean)));
-    const { beliMap, jualMap, returKonsMap, returSupMap, adjMap } =
-      await this.computeAnalisisMaps(opname.branchId, barangIds, skus);
+    const barangIds = skipDetails ? [] : details.map((d) => d.barangId);
+    const skus = skipDetails
+      ? []
+      : Array.from(new Set(details.map((d) => d.barang.sku).filter(Boolean)));
+    const { beliMap, jualMap, returKonsMap, returSupMap, adjMap } = skipDetails
+      ? {
+          beliMap: new Map<number, number>(),
+          jualMap: new Map<string, number>(),
+          returKonsMap: new Map<number, number>(),
+          returSupMap: new Map<number, number>(),
+          adjMap: new Map<number, number>(),
+        }
+      : await this.computeAnalisisMaps(opname.branchId, barangIds, skus);
 
     return {
       opname,
@@ -450,7 +480,10 @@ export class StokOpnameController {
     });
     if (!opname) throw new NotFoundException('Sesi stok opname tidak ditemukan');
 
-    const detailWhere: Prisma.StokOpnameDetailWhereInput = { stokOpnameId: id };
+    const detailWhere: Prisma.StokOpnameDetailWhereInput = {
+      stokOpnameId: id,
+      ...NON_ZERO_DETAIL_WHERE,
+    };
     if (diffFilter === 'selisih') detailWhere.selisih = { not: 0 };
     else if (diffFilter === 'plus') detailWhere.selisih = { gt: 0 };
     else if (diffFilter === 'minus') detailWhere.selisih = { lt: 0 };
@@ -704,6 +737,7 @@ export class StokOpnameController {
           where: {
             branchId: opname.branchId,
             hidden: false,
+            stok: { not: 0 },
           },
           select: { id: true, stok: true, hargaBeli: true, hargaJual: true },
         });
