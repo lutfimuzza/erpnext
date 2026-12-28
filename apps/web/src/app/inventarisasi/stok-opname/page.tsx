@@ -1523,23 +1523,42 @@ export default function StokOpnamePage() {
                     </span>
                   </div>
                 </div>
-                <div className="rounded-2xl border border-rose-200/70 bg-rose-50/40 p-3.5 shadow-sm">
-                  <div className="text-[11px] font-medium text-rose-700">
+                <div className="rounded-2xl border border-slate-200/80 bg-white p-3.5 shadow-sm">
+                  <div className="text-[11px] font-medium text-slate-500">
                     Nilai Selisih (Harga Jual)
                   </div>
-                  <div className="mt-1 text-lg font-bold text-rose-900">
-                    {formatRp(
-                      summary.totalSelisihValue ?? summary.plusValue + summary.minusValue,
-                    )}
-                  </div>
-                  <div className="mt-0.5 text-[11px] text-slate-600">
-                    <span className="text-emerald-700 font-medium">
-                      +{formatRp(summary.plusValue)}
-                    </span>{' '}
-                    ·{' '}
-                    <span className="text-rose-700 font-medium">
-                      -{formatRp(summary.minusValue)}
-                    </span>
+                  <div className="mt-1 space-y-0.5 text-xs">
+                    <div className="flex items-center justify-between">
+                      <span className="text-slate-500">Selisih Lebih (+)</span>
+                      <span className="font-semibold text-emerald-700">
+                        +{formatRp(summary.plusValue)}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between">
+                      <span className="text-slate-500">Selisih Kurang (-)</span>
+                      <span className="font-semibold text-rose-700">
+                        -{formatRp(summary.minusValue)}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between border-t border-slate-100 pt-1">
+                      <span className="font-semibold text-slate-700">Total Nilai Selisih</span>
+                      {(() => {
+                        const net = summary.plusValue - summary.minusValue;
+                        return (
+                          <span
+                            className={`text-sm font-bold ${
+                              net > 0
+                                ? 'text-emerald-700'
+                                : net < 0
+                                  ? 'text-rose-700'
+                                  : 'text-slate-900'
+                            }`}
+                          >
+                            {net > 0 ? `+${formatRp(net)}` : net < 0 ? `-${formatRp(Math.abs(net))}` : formatRp(0)}
+                          </span>
+                        );
+                      })()}
+                    </div>
                   </div>
                 </div>
               </div>

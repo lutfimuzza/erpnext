@@ -956,52 +956,134 @@ export class StokOpnameController {
     });
   }
 
-  private async applyPendingInputToDetail(
+  private async applyPendingInputsBatch(
     tx: Prisma.TransactionClient,
     stokOpnameId: number,
-    inp: { barangId: number; stokFisik: number; userId: number },
+    pending: Array<{ id: number; barangId: number; stokFisik: number; userId: number }>,
+    reviewerId: number,
     now: Date,
   ) {
-    const detail = await tx.stokOpnameDetail.findFirst({
-      where: { stokOpnameId, barangId: inp.barangId },
-    });
-    if (detail) {
-      const nextFisik = detail.stokFisik + inp.stokFisik;
-      await tx.stokOpnameDetail.update({
-        where: { id: detail.id },
-        data: {
-          stokFisik: nextFisik,
-          selisih: nextFisik - detail.stokSistem,
-          scannedBy: inp.userId,
-          scannedAt: now,
-          updatedAt: now,
-        },
-      });
-      return;
+    if (pending.length === 0) return;
+
+    // Agregasi input per barangId (jika ada beberapa staf scan barang yang sama)
+    const aggregated = new Map<number, { stokFisik: number; lastUserId: number }>();
+    for (const inp of pending) {
+      const prev = aggregated.get(inp.barangId);
+      if (prev) {
+        prev.stokFisik += inp.stokFisik;
+        prev.lastUserId = inp.userId;
+      } else {
+        aggregated.set(inp.barangId, { stokFisik: inp.stokFisik, lastUserId: inp.userId });
+      }
     }
 
-    // Jika sesi sudah terlanjur dibuat sebelum master/barang baru masuk snapshot, buat detail baru
-    const barang = await tx.barang.findUnique({
-      where: { id: inp.barangId },
-      select: { id: true, stok: true, hargaBeli: true, hargaJual: true },
+    const barangIds = Array.from(aggregated.keys());
+    const existingDetails = await tx.stokOpnameDetail.findMany({
+      where: { stokOpnameId, barangId: { in: barangIds } },
+      select: { id: true, barangId: true, stokSistem: true, stokFisik: true },
     });
-    if (barang) {
-      await tx.stokOpnameDetail.create({
-        data: {
-          stokOpnameId,
-          barangId: barang.id,
-          stokSistem: barang.stok,
-          stokFisik: inp.stokFisik,
-          selisih: inp.stokFisik - barang.stok,
-          hargaBeli: barang.hargaBeli !== null ? Number(barang.hargaBeli) : 0,
-          hargaJual: Number(barang.hargaJual),
-          scannedBy: inp.userId,
-          scannedAt: now,
-          createdAt: now,
-          updatedAt: now,
-        },
-      });
+
+    const detailByBarang = new Map<
+      number,
+      { id: number; stokSistem: number; stokFisik: number }
+    >();
+    for (const d of existingDetails) {
+      if (!detailByBarang.has(d.barangId)) {
+        detailByBarang.set(d.barangId, {
+          id: d.id,
+          stokSistem: d.stokSistem,
+          stokFisik: d.stokFisik,
+        });
+      }
     }
+
+    const updates: Array<{ id: number; stokFisik: number; selisih: number; scannedBy: number }> = [];
+    const missingBarangIds: number[] = [];
+
+    for (const [barangId, agg] of aggregated.entries()) {
+      const existing = detailByBarang.get(barangId);
+      if (existing) {
+        const nextFisik = existing.stokFisik + agg.stokFisik;
+        updates.push({
+          id: existing.id,
+          stokFisik: nextFisik,
+          selisih: nextFisik - existing.stokSistem,
+          scannedBy: agg.lastUserId,
+        });
+      } else {
+        missingBarangIds.push(barangId);
+      }
+    }
+
+    const CHUNK_SIZE = 400;
+    for (let i = 0; i < updates.length; i += CHUNK_SIZE) {
+      const chunk = updates.slice(i, i + CHUNK_SIZE);
+      const ids = chunk.map((u) => u.id);
+      const stokFisikCases = Prisma.join(
+        chunk.map((u) => Prisma.sql`WHEN ${u.id} THEN ${u.stokFisik}`),
+        ' ',
+      );
+      const selisihCases = Prisma.join(
+        chunk.map((u) => Prisma.sql`WHEN ${u.id} THEN ${u.selisih}`),
+        ' ',
+      );
+      const scannedByCases = Prisma.join(
+        chunk.map((u) => Prisma.sql`WHEN ${u.id} THEN ${u.scannedBy}`),
+        ' ',
+      );
+
+      await tx.$executeRaw`
+        UPDATE stok_opname_detail
+        SET
+          stok_fisik = CASE id ${stokFisikCases} END,
+          selisih = CASE id ${selisihCases} END,
+          scanned_by = CASE id ${scannedByCases} END,
+          scanned_at = ${now},
+          updated_at = ${now}
+        WHERE id IN (${Prisma.join(ids)})
+      `;
+    }
+
+    if (missingBarangIds.length > 0) {
+      const barangs = await tx.barang.findMany({
+        where: { id: { in: missingBarangIds } },
+        select: { id: true, stok: true, hargaBeli: true, hargaJual: true },
+      });
+
+      const createRows = barangs
+        .map((barang) => {
+          const agg = aggregated.get(barang.id);
+          if (!agg) return null;
+          return {
+            stokOpnameId,
+            barangId: barang.id,
+            stokSistem: barang.stok,
+            stokFisik: agg.stokFisik,
+            selisih: agg.stokFisik - barang.stok,
+            hargaBeli: barang.hargaBeli !== null ? Number(barang.hargaBeli) : 0,
+            hargaJual: Number(barang.hargaJual),
+            scannedBy: agg.lastUserId,
+            scannedAt: now,
+            createdAt: now,
+            updatedAt: now,
+          };
+        })
+        .filter((row): row is NonNullable<typeof row> => row !== null);
+
+      if (createRows.length > 0) {
+        await tx.stokOpnameDetail.createMany({ data: createRows });
+      }
+    }
+
+    await tx.stokOpnameUserInput.updateMany({
+      where: { id: { in: pending.map((p) => p.id) } },
+      data: {
+        status: StokOpnameInputStatus.approved,
+        reviewedBy: reviewerId,
+        reviewedAt: now,
+        updatedAt: now,
+      },
+    });
   }
 
   @RequirePermissions('approve_opname', 'approve_stok_opname')
@@ -1010,29 +1092,20 @@ export class StokOpnameController {
     if (!isAdminOrOwner(req.user)) {
       throw new ForbiddenException('Hanya Admin/Owner yang dapat menyetujui input staf');
     }
-    return this.prisma.$transaction(async (tx) => {
-      const pending = await tx.stokOpnameUserInput.findMany({
-        where: { stokOpnameId: id, status: StokOpnameInputStatus.pending },
-      });
-      if (pending.length === 0) return { approvedCount: 0 };
-
-      const now = new Date();
-      for (const inp of pending) {
-        await this.applyPendingInputToDetail(tx, id, inp, now);
-
-        await tx.stokOpnameUserInput.update({
-          where: { id: inp.id },
-          data: {
-            status: StokOpnameInputStatus.approved,
-            reviewedBy: req.user.id,
-            reviewedAt: now,
-            updatedAt: now,
-          },
+    return this.prisma.$transaction(
+      async (tx) => {
+        const pending = await tx.stokOpnameUserInput.findMany({
+          where: { stokOpnameId: id, status: StokOpnameInputStatus.pending },
+          select: { id: true, barangId: true, stokFisik: true, userId: true },
         });
-      }
+        if (pending.length === 0) return { approvedCount: 0 };
 
-      return { approvedCount: pending.length };
-    });
+        await this.applyPendingInputsBatch(tx, id, pending, req.user.id, new Date());
+
+        return { approvedCount: pending.length };
+      },
+      { timeout: 30000 },
+    );
   }
 
   @RequirePermissions('approve_opname', 'approve_stok_opname')
@@ -1106,38 +1179,31 @@ export class StokOpnameController {
       throw new ForbiddenException('Hanya Admin/Owner yang dapat melakukan aksi ini');
     }
 
-    return this.prisma.$transaction(async (tx) => {
-      const opname = await tx.stokOpname.findUnique({ where: { id } });
-      if (!opname) throw new NotFoundException('Sesi stok opname tidak ditemukan');
-      if (opname.status !== StokOpnameStatus.collecting) {
-        throw new BadRequestException('Sesi harus berstatus collecting');
-      }
+    return this.prisma.$transaction(
+      async (tx) => {
+        const opname = await tx.stokOpname.findUnique({ where: { id } });
+        if (!opname) throw new NotFoundException('Sesi stok opname tidak ditemukan');
+        if (opname.status !== StokOpnameStatus.collecting) {
+          throw new BadRequestException('Sesi harus berstatus collecting');
+        }
 
-      const pending = await tx.stokOpnameUserInput.findMany({
-        where: { stokOpnameId: id, status: StokOpnameInputStatus.pending },
-      });
-
-      const now = new Date();
-      for (const inp of pending) {
-        await this.applyPendingInputToDetail(tx, id, inp, now);
-        await tx.stokOpnameUserInput.update({
-          where: { id: inp.id },
-          data: {
-            status: StokOpnameInputStatus.approved,
-            reviewedBy: req.user.id,
-            reviewedAt: now,
-            updatedAt: now,
-          },
+        const pending = await tx.stokOpnameUserInput.findMany({
+          where: { stokOpnameId: id, status: StokOpnameInputStatus.pending },
+          select: { id: true, barangId: true, stokFisik: true, userId: true },
         });
-      }
 
-      const updatedOpname = await tx.stokOpname.update({
-        where: { id },
-        data: { status: StokOpnameStatus.pending_approval, updatedAt: now },
-      });
+        const now = new Date();
+        await this.applyPendingInputsBatch(tx, id, pending, req.user.id, now);
 
-      return { approvedCount: pending.length, opname: updatedOpname };
-    });
+        const updatedOpname = await tx.stokOpname.update({
+          where: { id },
+          data: { status: StokOpnameStatus.pending_approval, updatedAt: now },
+        });
+
+        return { approvedCount: pending.length, opname: updatedOpname };
+      },
+      { timeout: 30000 },
+    );
   }
 
   @RequirePermissions('approve_opname', 'approve_stok_opname')

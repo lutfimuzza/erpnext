@@ -1,7 +1,8 @@
 'use client';
 
-import { Fragment, useState } from 'react';
+import { Fragment, useRef, useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import * as XLSX from 'xlsx';
 import {
   Search,
   Plus,
@@ -15,6 +16,8 @@ import {
   RotateCcw,
   RefreshCw,
   SlidersHorizontal,
+  Download,
+  Upload,
 } from 'lucide-react';
 import { formatDate, formatDateTime, formatRupiah, type PaginatedResponse } from '@erp/shared';
 import { apiFetch } from '@/lib/api';
@@ -284,6 +287,16 @@ export default function BarangPage() {
   const [logTarget, setLogTarget] = useState<BarangItem | null>(null);
   const [editItem, setEditItem] = useState<BarangItem | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
+
+  // Bulk Update Stok (Excel) state
+  const [bulkStockOpen, setBulkStockOpen] = useState(false);
+  const [bulkStockRows, setBulkStockRows] = useState<
+    { barangId: number; sku: string; nama: string; stokSaatIni: number; stokBaru: number }[]
+  >([]);
+  const [bulkNotFoundSkus, setBulkNotFoundSkus] = useState<string[]>([]);
+  const [bulkStockError, setBulkStockError] = useState<string | null>(null);
+  const [bulkStockBusy, setBulkStockBusy] = useState(false);
+  const bulkStockFileRef = useRef<HTMLInputElement | null>(null);
 
   // Create 3-mode state
   const [createMode, setCreateMode] = useState<CreateMode>('master');
@@ -700,6 +713,96 @@ export default function BarangPage() {
     },
   });
 
+  const applyBulkStockMutation = useMutation({
+    mutationFn: () =>
+      apiFetch<{ updatedCount: number }>('/inventarisasi/barang/bulk-stock/apply', {
+        method: 'POST',
+        body: JSON.stringify({
+          branchId: activeBranchId ?? 1,
+          items: bulkStockRows.map((r) => ({ barangId: r.barangId, stokBaru: r.stokBaru })),
+        }),
+      }),
+    onSuccess: () => {
+      setBulkStockOpen(false);
+      setBulkStockRows([]);
+      setBulkNotFoundSkus([]);
+      setBulkStockError(null);
+      void queryClient.invalidateQueries({ queryKey: ['barang'] });
+      void queryClient.invalidateQueries({ queryKey: ['barang-logs'] });
+    },
+    onError: (err) => {
+      setBulkStockError(err instanceof Error ? err.message : 'Gagal mengupdate stok');
+    },
+  });
+
+  const handleDownloadStockTemplate = () => {
+    const ws = XLSX.utils.json_to_sheet([
+      { SKU: '11223344', 'Stok Baru': 6 },
+      { SKU: '50538570943', 'Stok Baru': 10 },
+    ]);
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'Update Stok');
+    XLSX.writeFile(wb, 'template-update-stok.xlsx');
+  };
+
+  const handleUploadStockExcel = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setBulkStockError(null);
+    setBulkStockBusy(true);
+    try {
+      const buffer = await file.arrayBuffer();
+      const wb = XLSX.read(buffer, { type: 'array' });
+      const firstSheet = wb.Sheets[wb.SheetNames[0]];
+      if (!firstSheet) {
+        setBulkStockError('Sheet Excel kosong.');
+        return;
+      }
+      const rawRows = XLSX.utils.sheet_to_json<Record<string, unknown>>(firstSheet, { defval: '' });
+      const items: { sku: string; stokBaru: number }[] = [];
+
+      for (const row of rawRows) {
+        const skuKey = Object.keys(row).find((k) => k.toLowerCase().includes('sku'));
+        const stokKey = Object.keys(row).find(
+          (k) => k.toLowerCase().includes('stok') || k.toLowerCase().includes('qty'),
+        );
+        const sku = skuKey ? String(row[skuKey] ?? '').trim() : '';
+        const rawStok = stokKey ? String(row[stokKey] ?? '').trim() : '';
+        if (!sku || rawStok === '') continue;
+        const stokBaru = Number(rawStok);
+        if (!Number.isFinite(stokBaru)) continue;
+        items.push({ sku, stokBaru: Math.trunc(stokBaru) });
+      }
+
+      if (items.length === 0) {
+        setBulkStockError('Tidak ada baris valid dengan kolom SKU dan Stok Baru.');
+        return;
+      }
+
+      const preview = await apiFetch<{
+        matched: {
+          barangId: number;
+          sku: string;
+          nama: string;
+          stokSaatIni: number;
+          stokBaru: number;
+        }[];
+        notFoundSkus: string[];
+      }>('/inventarisasi/barang/bulk-stock/preview', {
+        method: 'POST',
+        body: JSON.stringify({ branchId: activeBranchId ?? 1, items }),
+      });
+
+      setBulkStockRows(preview.matched);
+      setBulkNotFoundSkus(preview.notFoundSkus);
+    } catch (err) {
+      setBulkStockError(err instanceof Error ? err.message : 'Gagal membaca file Excel');
+    } finally {
+      setBulkStockBusy(false);
+    }
+  };
+
   const colCount = isAdminOrOwner ? 11 : 10;
 
   return (
@@ -742,6 +845,19 @@ export default function BarangPage() {
             >
               <RotateCcw className="h-3.5 w-3.5" />
               <span className="hidden sm:inline">Reset</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setBulkStockRows([]);
+                setBulkNotFoundSkus([]);
+                setBulkStockError(null);
+                setBulkStockOpen(true);
+              }}
+              className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2 text-xs font-semibold text-amber-900 shadow-2xs transition hover:bg-amber-100"
+            >
+              <Upload className="h-4 w-4 text-amber-700" />
+              Update Stok
             </button>
             <button
               type="button"
@@ -2078,6 +2194,170 @@ export default function BarangPage() {
                   </div>
                 ))
               )}
+            </div>
+          </div>
+        </div>
+      )}
+      {/* MODAL UPDATE STOK MASSAL (EXCEL) */}
+      {bulkStockOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-xs"
+          onClick={() => setBulkStockOpen(false)}
+        >
+          <div
+            className="flex max-h-[90vh] w-full max-w-4xl flex-col rounded-2xl border border-slate-200 bg-white shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4">
+              <div>
+                <h3 className="text-base font-semibold text-slate-900">
+                  Update Stok Barang (Excel)
+                </h3>
+                <p className="text-xs text-slate-500">
+                  Download template Excel, isi kolom SKU dan Stok Baru, lalu import untuk review sebelum disimpan.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setBulkStockOpen(false)}
+                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="flex-1 space-y-4 overflow-y-auto p-6">
+              <div className="flex flex-wrap items-center gap-2.5 rounded-xl border border-slate-200 bg-slate-50/70 p-4">
+                <button
+                  type="button"
+                  onClick={handleDownloadStockTemplate}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  Download Template (.xlsx)
+                </button>
+                <button
+                  type="button"
+                  disabled={bulkStockBusy}
+                  onClick={() => bulkStockFileRef.current?.click()}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-slate-950 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
+                >
+                  <Upload className="h-3.5 w-3.5 text-amber-300" />
+                  {bulkStockBusy ? 'Memproses Excel...' : 'Import Excel (.xlsx)'}
+                </button>
+                <input
+                  ref={bulkStockFileRef}
+                  type="file"
+                  accept=".xlsx,.xls"
+                  onChange={(e) => void handleUploadStockExcel(e)}
+                  className="hidden"
+                />
+              </div>
+
+              {bulkStockError && (
+                <div className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-700">
+                  {bulkStockError}
+                </div>
+              )}
+
+              {bulkNotFoundSkus.length > 0 && (
+                <div className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-800">
+                  <strong>{bulkNotFoundSkus.length} SKU tidak ditemukan</strong> di cabang ini:{' '}
+                  <span className="font-mono">
+                    {bulkNotFoundSkus.slice(0, 10).join(', ')}
+                    {bulkNotFoundSkus.length > 10 ? '...' : ''}
+                  </span>
+                </div>
+              )}
+
+              {bulkStockRows.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-slate-200 py-10 text-center text-xs text-slate-400">
+                  Silakan upload file Excel (.xlsx) untuk melihat preview perubahan stok.
+                </div>
+              ) : (
+                <div className="overflow-x-auto rounded-xl border border-slate-200">
+                  <table className="w-full border-collapse text-left text-xs">
+                    <thead className="border-b border-slate-200 bg-slate-100/90 text-[11px] font-semibold uppercase text-slate-600">
+                      <tr>
+                        <th className="border-r border-slate-200 px-3.5 py-2.5">SKU</th>
+                        <th className="border-r border-slate-200 px-3.5 py-2.5">Nama Barang</th>
+                        <th className="border-r border-slate-200 px-3.5 py-2.5 text-right">
+                          Stok Saat Ini (Sistem)
+                        </th>
+                        <th className="border-r border-slate-200 px-3.5 py-2.5 text-right">
+                          Update Stok
+                        </th>
+                        <th className="px-3.5 py-2.5 text-right">Selisih</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-200">
+                      {bulkStockRows.map((r) => {
+                        const diff = r.stokBaru - r.stokSaatIni;
+                        return (
+                          <tr key={r.barangId} className="hover:bg-slate-50/70">
+                            <td className="border-r border-slate-200 px-3.5 py-2 font-mono text-slate-700">
+                              {r.sku}
+                            </td>
+                            <td className="border-r border-slate-200 px-3.5 py-2 font-medium text-slate-900">
+                              {r.nama}
+                            </td>
+                            <td className="border-r border-slate-200 px-3.5 py-2 text-right text-slate-600">
+                              {r.stokSaatIni}
+                            </td>
+                            <td className="border-r border-slate-200 px-3.5 py-2 text-right font-bold text-slate-900">
+                              {r.stokBaru}
+                            </td>
+                            <td
+                              className={`px-3.5 py-2 text-right font-bold ${
+                                diff > 0
+                                  ? 'text-emerald-600'
+                                  : diff < 0
+                                    ? 'text-rose-600'
+                                    : 'text-slate-400'
+                              }`}
+                            >
+                              {diff > 0 ? `+${diff}` : diff}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+
+            <div className="flex items-center justify-between border-t border-slate-200 px-6 py-4">
+              <span className="text-xs text-slate-500">
+                Total <strong className="text-slate-900">{bulkStockRows.length}</strong> barang siap diupdate
+              </span>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => setBulkStockOpen(false)}
+                  className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-600"
+                >
+                  Batal
+                </button>
+                <button
+                  type="button"
+                  disabled={bulkStockRows.length === 0 || applyBulkStockMutation.isPending}
+                  onClick={() => {
+                    if (
+                      confirm(
+                        `Update stok ${bulkStockRows.length} barang sesuai review? Perubahan akan dicatat ke log barang.`,
+                      )
+                    ) {
+                      applyBulkStockMutation.mutate();
+                    }
+                  }}
+                  className="rounded-xl bg-slate-950 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-40"
+                >
+                  {applyBulkStockMutation.isPending
+                    ? 'Mengupdate...'
+                    : `Update Stok (${bulkStockRows.length})`}
+                </button>
+              </div>
             </div>
           </div>
         </div>

@@ -269,6 +269,48 @@ class UpdateBarangDto {
   kategoriIds?: number[];
 }
 
+class BulkStockPreviewItemDto {
+  @IsString()
+  @IsNotEmpty()
+  sku: string;
+
+  @Type(() => Number)
+  @IsInt()
+  stokBaru: number;
+}
+
+class BulkStockPreviewDto {
+  @Type(() => Number)
+  @IsInt()
+  branchId: number;
+
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => BulkStockPreviewItemDto)
+  items: BulkStockPreviewItemDto[];
+}
+
+class BulkStockApplyItemDto {
+  @Type(() => Number)
+  @IsInt()
+  barangId: number;
+
+  @Type(() => Number)
+  @IsInt()
+  stokBaru: number;
+}
+
+class BulkStockApplyDto {
+  @Type(() => Number)
+  @IsInt()
+  branchId: number;
+
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => BulkStockApplyItemDto)
+  items: BulkStockApplyItemDto[];
+}
+
 function isAdminOrOwner(user?: AuthUser): boolean {
   const role = user?.roleName?.toLowerCase() ?? '';
   return role === 'admin' || role === 'owner' || role === 'superadmin';
@@ -888,6 +930,94 @@ export class BarangController {
     });
 
     return serializeBarang(updated, canEditHargaBeli);
+  }
+
+  @RequirePermissions('edit_barang')
+  @Post('bulk-stock/preview')
+  async previewBulkStock(@Body() dto: BulkStockPreviewDto) {
+    const skuList = Array.from(new Set(dto.items.map((i) => i.sku.trim()).filter(Boolean)));
+    const barangs =
+      skuList.length > 0
+        ? await this.prisma.barang.findMany({
+            where: { branchId: dto.branchId, sku: { in: skuList } },
+            select: { id: true, sku: true, nama: true, stok: true },
+          })
+        : [];
+    const bySku = new Map(barangs.map((b) => [b.sku.trim().toLowerCase(), b]));
+
+    const matched: {
+      barangId: number;
+      sku: string;
+      nama: string;
+      stokSaatIni: number;
+      stokBaru: number;
+    }[] = [];
+    const notFoundSkus: string[] = [];
+
+    for (const item of dto.items) {
+      const code = item.sku.trim();
+      if (!code) continue;
+      const found = bySku.get(code.toLowerCase());
+      if (!found) {
+        notFoundSkus.push(code);
+        continue;
+      }
+      matched.push({
+        barangId: found.id,
+        sku: found.sku,
+        nama: found.nama,
+        stokSaatIni: found.stok,
+        stokBaru: Math.trunc(item.stokBaru),
+      });
+    }
+
+    return { matched, notFoundSkus };
+  }
+
+  @RequirePermissions('edit_barang')
+  @Post('bulk-stock/apply')
+  async applyBulkStock(@Req() req: { user?: AuthUser }, @Body() dto: BulkStockApplyDto) {
+    if (!dto.items || dto.items.length === 0) {
+      throw new BadRequestException('Tidak ada item untuk diupdate');
+    }
+
+    return this.prisma.$transaction(async (tx) => {
+      const now = new Date();
+      let updatedCount = 0;
+
+      for (const item of dto.items) {
+        const barang = await tx.barang.findFirst({
+          where: { id: item.barangId, branchId: dto.branchId },
+          select: { id: true, nama: true, stok: true },
+        });
+        if (!barang) continue;
+
+        const stokAwal = barang.stok;
+        const stokAkhir = Math.trunc(item.stokBaru);
+
+        await tx.barang.update({
+          where: { id: barang.id },
+          data: { stok: stokAkhir, updatedAt: now },
+        });
+
+        await tx.barangLog.create({
+          data: {
+            barangId: barang.id,
+            aksi: 'edit_barang',
+            keterangan: `Update stok "${barang.nama}" (${stokAwal} → ${stokAkhir})`,
+            stokAwal,
+            stokAkhir,
+            userId: req.user?.id ?? null,
+            createdAt: now,
+            updatedAt: now,
+          },
+        });
+
+        updatedCount += 1;
+      }
+
+      return { updatedCount };
+    });
   }
 
   @RequirePermissions('edit_barang')
