@@ -1,0 +1,873 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mysql"
+  url      = env("DATABASE_URL")
+}
+
+model Branch {
+  id         Int          @id @default(autoincrement()) @db.UnsignedInt
+  name       String       @unique @db.VarChar(100)
+  address    String?      @db.Text
+  users      User[]
+  barang     Barang[]
+  banks          Bank[]
+  stokOpname     StokOpname[]
+  returSuppliers ReturSupplier[]
+  transfersAsal  Transfer[]      @relation("TransferAsal")
+  transfersTujuan Transfer[]     @relation("TransferTujuan")
+  keuangans      Keuangan[]
+  laporanKeuangans LaporanKeuangan[]
+
+  @@map("branches")
+}
+
+model Role {
+  id              Int              @id @default(autoincrement()) @db.UnsignedInt
+  name            String           @unique @db.VarChar(50)
+  description     String?          @db.Text
+  users           User[]
+  rolePermissions RolePermission[]
+
+  @@map("roles")
+}
+
+model Permission {
+  id              Int              @id @default(autoincrement()) @db.UnsignedInt
+  name            String           @unique @db.VarChar(100)
+  displayName     String           @map("display_name") @db.VarChar(100)
+  description     String?          @db.Text
+  category        String?          @db.VarChar(50)
+  createdAt       DateTime?        @map("created_at") @db.Timestamp(0)
+  rolePermissions RolePermission[]
+
+  @@map("permissions")
+}
+
+model RolePermission {
+  id           Int        @id @default(autoincrement()) @db.UnsignedInt
+  roleId       Int        @map("role_id") @db.UnsignedInt
+  permissionId Int        @map("permission_id") @db.UnsignedInt
+  createdAt    DateTime?  @map("created_at") @db.Timestamp(0)
+  role         Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission   Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@unique([roleId, permissionId], map: "role_permission_unique")
+  @@index([permissionId], map: "role_permissions_permission_fk")
+  @@map("role_permissions")
+}
+
+model User {
+  id           Int         @id @default(autoincrement()) @db.UnsignedInt
+  username     String      @unique @db.VarChar(100)
+  passwordHash String      @map("password_hash") @db.VarChar(255)
+  roleId       Int         @map("role_id") @db.UnsignedInt
+  branchId     Int?        @map("branch_id") @db.UnsignedInt
+  active       Boolean     @default(true)
+  createdAt    DateTime    @default(now()) @map("created_at") @db.Timestamp(0)
+  role         Role        @relation(fields: [roleId], references: [id])
+  branch               Branch?               @relation(fields: [branchId], references: [id])
+  barangLogs           BarangLog[]
+  stokOpnameCreated    StokOpname[]          @relation("StokOpnameCreatedBy")
+  stokOpnameVerified   StokOpname[]          @relation("StokOpnameVerifiedBy")
+  stokOpnameAdjusted   StokOpnameDetail[]    @relation("StokOpnameAdjustedBy")
+  stokOpnameTempScans  StokOpnameTempScan[]
+  stokOpnameInputs     StokOpnameUserInput[] @relation("StokOpnameInputUser")
+  stokOpnameReviewed   StokOpnameUserInput[] @relation("StokOpnameInputReviewer")
+  returSuppliers       ReturSupplier[]
+  transfers            Transfer[]
+  keuangansCreated     Keuangan[]
+  laporanCreated       LaporanKeuangan[]     @relation("LaporanCreatedBy")
+  laporanVerified      LaporanKeuangan[]     @relation("LaporanVerifiedBy")
+
+  @@index([roleId], map: "users_role_id_foreign")
+  @@index([branchId], map: "users_branch_id_foreign")
+  @@map("users")
+}
+
+model ActivityLog {
+  id         BigInt   @id @default(autoincrement()) @db.UnsignedBigInt
+  username   String   @db.VarChar(100)
+  role       String   @db.VarChar(50)
+  action     String   @db.VarChar(255)
+  method     String   @db.VarChar(10)
+  ipAddress  String?  @map("ip_address") @db.VarChar(64)
+  userAgent  String?  @map("user_agent") @db.Text
+  statusCode Int      @default(200) @map("status_code")
+  createdAt  DateTime @default(now()) @map("created_at") @db.DateTime(0)
+
+  @@index([username, role], map: "username_role")
+  @@index([action], map: "action")
+  @@map("activity_logs")
+}
+
+model Kategori {
+  id             Int              @id @default(autoincrement()) @db.UnsignedInt
+  nama           String           @unique @db.VarChar(100)
+  kodeFdc        String?          @map("kode_fdc") @db.VarChar(50)
+  kodeBigseller  String?          @map("kode_bigseller") @db.VarChar(50)
+  kodeTiktok     String?          @map("kode_tiktok") @db.VarChar(50)
+  kodeShopee     String?          @map("kode_shopee") @db.VarChar(50)
+  createdAt      DateTime?        @map("created_at") @db.DateTime(0)
+  updatedAt      DateTime?        @map("updated_at") @db.DateTime(0)
+  barangKategori BarangKategori[]
+
+  @@map("kategori")
+}
+
+model Jenis {
+  id        Int      @id @default(autoincrement()) @db.UnsignedInt
+  nama      String   @db.VarChar(100)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamp(0)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamp(0)
+  ukuran    Ukuran[]
+  barang    Barang[]
+
+  @@map("jenis")
+}
+
+model Warna {
+  id        Int      @id @default(autoincrement()) @db.UnsignedInt
+  nama      String   @db.VarChar(50)
+  kodeHex   String?  @map("kode_hex") @db.VarChar(7)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamp(0)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamp(0)
+  barang    Barang[]
+
+  @@map("warna")
+}
+
+model Ukuran {
+  id        Int      @id @default(autoincrement()) @db.UnsignedInt
+  jenisId   Int      @map("jenis_id") @db.UnsignedInt
+  nama      String   @db.VarChar(50)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamp(0)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamp(0)
+  jenis     Jenis    @relation(fields: [jenisId], references: [id], onUpdate: Cascade)
+  barang    Barang[]
+
+  @@index([jenisId], map: "ukuran_jenis_id_foreign")
+  @@map("ukuran")
+}
+
+model Supplier {
+  id        Int      @id @default(autoincrement()) @db.UnsignedInt
+  nama      String   @db.VarChar(100)
+  alamat    String?  @db.Text
+  telepon   String?  @db.VarChar(20)
+  email     String?  @db.VarChar(100)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamp(0)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamp(0)
+  barang    Barang[]
+
+  @@map("supplier")
+}
+
+enum JenisBarang {
+  master
+  variasi
+  single
+}
+
+model Barang {
+  id             Int              @id @default(autoincrement()) @db.UnsignedInt
+  branchId       Int              @map("branch_id") @db.UnsignedInt
+  jenisBarang    JenisBarang      @default(single) @map("jenis_barang")
+  parentId       Int?             @map("parent_id") @db.UnsignedInt
+  msku           String           @db.VarChar(20)
+  sku            String           @db.VarChar(20)
+  nama           String           @db.VarChar(150)
+  kategoriId     Int?             @map("kategori_id") @db.UnsignedInt
+  jenisId        Int              @map("jenis_id") @db.UnsignedInt
+  supplierId     Int?             @map("supplier_id") @db.UnsignedInt
+  skuSupplier    String?          @map("sku_supplier") @db.VarChar(100)
+  warnaId        Int?             @map("warna_id") @db.UnsignedInt
+  ukuranId       Int?             @map("ukuran_id") @db.UnsignedInt
+  deskripsi      String?          @db.Text
+  berat          Int              @default(500)
+  panjang        Int              @default(40)
+  lebar          Int              @default(30)
+  tinggi         Int              @default(10)
+  tags           String?          @db.VarChar(255)
+  hargaJual      Decimal          @default(0.00) @map("harga_jual") @db.Decimal(15, 2)
+  hargaBeli      BigInt?          @map("harga_beli")
+  foto           String?          @db.VarChar(255)
+  stok           Int              @default(0)
+  hidden         Boolean          @default(false)
+  createdAt      DateTime?        @map("created_at") @db.DateTime(0)
+  updatedAt      DateTime?        @map("updated_at") @db.DateTime(0)
+  photoLinks     String?          @map("photo_links") @db.Text
+  branch         Branch           @relation(fields: [branchId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  parent         Barang?          @relation("BarangVariasi", fields: [parentId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  variasi        Barang[]         @relation("BarangVariasi")
+  jenis          Jenis            @relation(fields: [jenisId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  supplier       Supplier?        @relation(fields: [supplierId], references: [id], onDelete: Cascade, onUpdate: SetNull)
+  warna          Warna?           @relation(fields: [warnaId], references: [id], onDelete: Cascade, onUpdate: SetNull)
+  ukuran         Ukuran?          @relation(fields: [ukuranId], references: [id], onDelete: SetNull, onUpdate: SetNull)
+  barangKategori       BarangKategori[]
+  barangLogs           BarangLog[]
+  stokOpnameDetails    StokOpnameDetail[]
+  stokOpnameTempScans  StokOpnameTempScan[]
+  stokOpnameUserInputs StokOpnameUserInput[]
+  returSuppliers       ReturSupplier[]
+  returnDetails        ReturnDetail[]        @relation("ReturnBarang")
+  exchangeReturnDetails ReturnDetail[]       @relation("ReturnExchangeBarang")
+  transferDetails      TransferDetail[]
+
+  @@unique([branchId, sku], map: "unique_branch_sku")
+  @@index([parentId], map: "barang_parent_id_foreign")
+  @@index([kategoriId], map: "barang_kategori_id_foreign")
+  @@index([jenisId], map: "barang_jenis_id_foreign")
+  @@index([supplierId], map: "barang_supplier_id_foreign")
+  @@index([warnaId], map: "barang_warna_id_foreign")
+  @@index([ukuranId], map: "barang_ukuran_id_foreign")
+  @@map("barang")
+}
+
+model BarangKategori {
+  id         Int       @id @default(autoincrement()) @db.UnsignedInt
+  barangId   Int       @map("barang_id") @db.UnsignedInt
+  kategoriId Int       @map("kategori_id") @db.UnsignedInt
+  createdAt  DateTime? @map("created_at") @db.DateTime(0)
+  updatedAt  DateTime? @map("updated_at") @db.DateTime(0)
+  barang     Barang    @relation(fields: [barangId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  kategori   Kategori  @relation(fields: [kategoriId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+
+  @@index([kategoriId], map: "barang_kategori_kategori_id_foreign")
+  @@index([barangId, kategoriId], map: "barang_id_kategori_id")
+  @@map("barang_kategori")
+}
+
+
+enum BankJenisKategori {
+  bank
+  non_bank @map("non-bank")
+}
+
+model BankJenis {
+  id         Int                @id @default(autoincrement())
+  namaJenis  String             @map("nama_jenis") @db.VarChar(100)
+  kategori   BankJenisKategori? @default(bank)
+  deskripsi  String?            @db.Text
+  warnaBadge String?            @default("primary") @map("warna_badge") @db.VarChar(20)
+  status     Boolean?           @default(true)
+  createdAt  DateTime?          @default(now()) @map("created_at") @db.DateTime(0)
+  updatedAt  DateTime?          @default(now()) @updatedAt @map("updated_at") @db.DateTime(0)
+
+  @@map("bank_jenis")
+}
+
+model Bank {
+  id         Int       @id @default(autoincrement()) @db.UnsignedInt
+  namaBank   String    @map("nama_bank") @db.VarChar(100)
+  jenis      String    @db.VarChar(100)
+  noRekening String    @map("no_rekening") @db.VarChar(50)
+  atasNama   String    @map("atas_nama") @db.VarChar(100)
+  status     Boolean   @default(true)
+  branchId   Int?      @map("branch_id") @db.UnsignedInt
+  createdAt  DateTime? @map("created_at") @db.DateTime(0)
+  updatedAt  DateTime? @map("updated_at") @db.DateTime(0)
+  branch     Branch?   @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  laporanKeuangans LaporanKeuangan[]
+
+  @@index([jenis], map: "jenis")
+  @@index([status], map: "status")
+  @@index([branchId], map: "idx_branch")
+  @@map("banks")
+}
+
+
+model BarangLog {
+  id         Int       @id @default(autoincrement()) @db.UnsignedInt
+  barangId   Int       @map("barang_id") @db.UnsignedInt
+  aksi       String    @db.VarChar(50)
+  keterangan String?   @db.Text
+  stokAwal   Int       @default(0) @map("stok_awal")
+  stokAkhir  Int       @default(0) @map("stok_akhir")
+  userId     Int?      @map("user_id") @db.UnsignedInt
+  createdAt  DateTime? @map("created_at") @db.DateTime(0)
+  updatedAt  DateTime? @map("updated_at") @db.DateTime(0)
+  barang     Barang    @relation(fields: [barangId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  user       User?     @relation(fields: [userId], references: [id], onDelete: SetNull, onUpdate: Cascade)
+
+  @@index([barangId], map: "barang_log_barang_id_foreign")
+  @@index([userId], map: "barang_log_user_id_foreign")
+  @@map("barang_log")
+}
+
+
+enum PembelianStatusVerifikasi {
+  pending
+  disetujui
+  ditolak
+}
+
+enum JenisPembelian {
+  restok
+  barang_baru
+  barang_master_auto
+}
+
+model Pembelian {
+  id               Int                       @id @default(autoincrement()) @db.UnsignedInt
+  branchId         Int?                      @map("branch_id")
+  noFaktur         String                    @unique @map("no_faktur") @db.VarChar(50)
+  tanggal          DateTime                  @db.Date
+  total            BigInt                    @default(0)
+  statusVerifikasi PembelianStatusVerifikasi @default(pending) @map("status_verifikasi")
+  catatan          String?                   @db.Text
+  metodePembayaran Int?                      @map("metode_pembayaran")
+  createdBy        Int?                      @map("created_by")
+  createdAt        DateTime?                 @map("created_at") @db.DateTime(0)
+  updatedAt        DateTime?                 @map("updated_at") @db.DateTime(0)
+  verifiedBy       String?                   @map("verified_by") @db.VarChar(100)
+  verifiedAt       DateTime?                 @map("verified_at") @db.DateTime(0)
+  details          PembelianDetail[]
+
+  @@index([branchId], map: "branch_id")
+  @@index([tanggal], map: "tanggal")
+  @@index([statusVerifikasi], map: "status_verifikasi")
+  @@map("pembelian")
+}
+
+model PembelianDetail {
+  id             Int            @id @default(autoincrement()) @db.UnsignedInt
+  pembelianId    Int            @map("pembelian_id") @db.UnsignedInt
+  barangId       Int            @map("barang_id") @db.UnsignedInt
+  supplierId     Int?           @map("supplier_id")
+  sku            String?        @db.VarChar(50)
+  skuSupplier    String?        @map("sku_supplier") @db.VarChar(50)
+  namaBarang     String?        @map("nama_barang") @db.VarChar(255)
+  hargaBeli      BigInt         @default(0) @map("harga_beli")
+  hargaJual      BigInt?        @default(0) @map("harga_jual")
+  qty            Int            @default(0)
+  subtotal       BigInt         @default(0)
+  jenisPembelian JenisPembelian @default(restok) @map("jenis_pembelian")
+  msku           String?        @db.VarChar(50)
+  createdAt      DateTime?      @map("created_at") @db.DateTime(0)
+  updatedAt      DateTime?      @map("updated_at") @db.DateTime(0)
+  pembelian      Pembelian      @relation(fields: [pembelianId], references: [id], onDelete: Cascade)
+
+  @@index([pembelianId, barangId], map: "pembelian_id_barang_id")
+  @@index([jenisPembelian], map: "jenis_pembelian")
+  @@map("pembelian_detail")
+}
+
+model KeranjangPenjualan {
+  id         Int       @id @default(autoincrement())
+  tanggal    DateTime  @db.Date
+  sumber     String    @default("Manual") @db.VarChar(50)
+  orderId    String?   @map("order_id") @db.VarChar(50)
+  sku        String    @db.VarChar(50)
+  namaBarang String    @map("nama_barang") @db.VarChar(255)
+  hargaJual  Decimal   @map("harga_jual") @db.Decimal(15, 2)
+  qty        Int
+  diskon     Decimal   @default(0.00) @db.Decimal(15, 2)
+  subtotal   Decimal   @db.Decimal(15, 2)
+  createdAt  DateTime? @map("created_at") @db.DateTime(0)
+  updatedAt  DateTime? @map("updated_at") @db.DateTime(0)
+  branchId   Int       @map("branch_id")
+
+  @@index([branchId, orderId], map: "idx_branch_order")
+  @@index([sku, orderId, branchId], map: "idx_sku_order_branch")
+  @@map("keranjang_penjualan")
+}
+
+model RiwayatPenjualan {
+  id         Int               @id @default(autoincrement())
+  tanggal    DateTime          @db.Date
+  sumber     String            @default("Manual") @db.VarChar(50)
+  orderId    String?           @map("order_id") @db.VarChar(50)
+  total      Decimal           @db.Decimal(15, 2)
+  verifikasi Int               @default(0) @db.TinyInt
+  verifiedBy String?           @map("verified_by") @db.VarChar(50)
+  verifiedAt DateTime?         @map("verified_at") @db.DateTime(0)
+  createdAt  DateTime?         @map("created_at") @db.DateTime(0)
+  updatedAt  DateTime?         @map("updated_at") @db.DateTime(0)
+  branchId   Int               @map("branch_id")
+  details    DetailPenjualan[]
+
+  @@unique([orderId, sumber, branchId], map: "unique_order_source_branch")
+  @@index([branchId, tanggal, verifikasi], map: "idx_branch_tanggal_verifikasi")
+  @@index([orderId, sumber, branchId], map: "idx_order_source_branch")
+  @@index([createdAt], map: "idx_created_at")
+  @@map("riwayat_penjualan")
+}
+
+model DetailPenjualan {
+  id         Int              @id @default(autoincrement())
+  riwayatId  Int              @map("riwayat_id")
+  sku        String           @db.VarChar(50)
+  namaBarang String           @map("nama_barang") @db.VarChar(255)
+  hargaJual  Decimal          @map("harga_jual") @db.Decimal(15, 2)
+  qty        Int
+  diskon     Decimal          @default(0.00) @db.Decimal(15, 2)
+  subtotal   Decimal          @db.Decimal(15, 2)
+  createdAt  DateTime?        @map("created_at") @db.DateTime(0)
+  updatedAt  DateTime?        @map("updated_at") @db.DateTime(0)
+  branchId   Int              @map("branch_id")
+  riwayat    RiwayatPenjualan @relation(fields: [riwayatId], references: [id], onDelete: Cascade)
+
+  @@index([branchId, riwayatId], map: "idx_branch_riwayat")
+  @@index([sku, branchId], map: "idx_sku_branch")
+  @@map("detail_penjualan")
+}
+
+
+enum StokOpnameStatus {
+  draft
+  collecting
+  pending_approval
+  approved
+  rejected
+}
+
+enum StokOpnameInputStatus {
+  pending
+  approved
+  rejected
+}
+
+model StokOpname {
+  id         Int                   @id @default(autoincrement()) @db.UnsignedInt
+  branchId   Int                   @map("branch_id") @db.UnsignedInt
+  namaOpname String                @map("nama_opname") @db.VarChar(255)
+  tanggal    DateTime              @db.Date
+  status     StokOpnameStatus      @default(draft)
+  createdBy  Int                   @map("created_by") @db.UnsignedInt
+  verifiedBy Int?                  @map("verified_by") @db.UnsignedInt
+  verifiedAt DateTime?             @map("verified_at") @db.DateTime(0)
+  notes      String?               @db.Text
+  createdAt  DateTime?             @map("created_at") @db.DateTime(0)
+  updatedAt  DateTime?             @map("updated_at") @db.DateTime(0)
+  branch     Branch                @relation(fields: [branchId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  creator    User                  @relation("StokOpnameCreatedBy", fields: [createdBy], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  verifier   User?                 @relation("StokOpnameVerifiedBy", fields: [verifiedBy], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  details    StokOpnameDetail[]
+  tempScans  StokOpnameTempScan[]
+  userInputs StokOpnameUserInput[]
+
+  @@index([branchId], map: "fk_stok_opname_branch")
+  @@index([createdBy], map: "fk_stok_opname_created_by")
+  @@index([verifiedBy], map: "fk_stok_opname_verified_by")
+  @@map("stok_opname")
+}
+
+model StokOpnameDetail {
+  id              Int        @id @default(autoincrement()) @db.UnsignedInt
+  stokOpnameId    Int        @map("stok_opname_id") @db.UnsignedInt
+  barangId        Int        @map("barang_id") @db.UnsignedInt
+  stokSistem      Int        @default(0) @map("stok_sistem")
+  stokFisik       Int        @default(0) @map("stok_fisik")
+  selisih         Int        @default(0)
+  stokSistemAkhir Int?       @map("stok_sistem_akhir")
+  stokFisikAkhir  Int?       @map("stok_fisik_akhir")
+  selisihAkhir    Int?       @map("selisih_akhir")
+  adjustedAt      DateTime?  @map("adjusted_at") @db.DateTime(0)
+  adjustedBy      Int?       @map("adjusted_by") @db.UnsignedInt
+  hargaBeli       Decimal    @default(0.00) @map("harga_beli") @db.Decimal(15, 2)
+  hargaJual       Decimal    @default(0.00) @map("harga_jual") @db.Decimal(15, 2)
+  scannedBy       Int?       @map("scanned_by")
+  scannedAt       DateTime?  @map("scanned_at") @db.DateTime(0)
+  keterangan      String?    @db.Text
+  createdAt       DateTime?  @map("created_at") @db.DateTime(0)
+  updatedAt       DateTime?  @map("updated_at") @db.DateTime(0)
+  stokOpname      StokOpname @relation(fields: [stokOpnameId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  barang          Barang     @relation(fields: [barangId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  adjuster        User?      @relation("StokOpnameAdjustedBy", fields: [adjustedBy], references: [id], onDelete: SetNull, onUpdate: Cascade)
+
+  @@index([stokOpnameId], map: "idx_stok_opname_id")
+  @@index([barangId], map: "fk_detail_barang")
+  @@index([adjustedAt], map: "idx_adjusted_at")
+  @@index([adjustedBy], map: "idx_adjusted_by")
+  @@index([scannedAt], map: "idx_scanned_at")
+  @@map("stok_opname_detail")
+}
+
+model StokOpnameTempScan {
+  id            Int        @id @default(autoincrement()) @db.UnsignedInt
+  stokOpnameId  Int        @map("stok_opname_id") @db.UnsignedInt
+  userId        Int        @map("user_id") @db.UnsignedInt
+  barangId      Int        @map("barang_id") @db.UnsignedInt
+  stokFisik     Int        @default(1) @map("stok_fisik")
+  scanTimestamp DateTime   @map("scan_timestamp") @db.DateTime(0)
+  createdAt     DateTime?  @map("created_at") @db.DateTime(0)
+  updatedAt     DateTime?  @map("updated_at") @db.DateTime(0)
+  stokOpname    StokOpname @relation(fields: [stokOpnameId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  user          User       @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  barang        Barang     @relation(fields: [barangId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+
+  @@index([stokOpnameId], map: "fk_temp_scans_opname")
+  @@index([userId], map: "fk_temp_scans_user")
+  @@index([barangId], map: "fk_temp_scans_barang")
+  @@map("stok_opname_temp_scans")
+}
+
+model StokOpnameUserInput {
+  id           Int                   @id @default(autoincrement()) @db.UnsignedInt
+  stokOpnameId Int                   @map("stok_opname_id") @db.UnsignedInt
+  userId       Int                   @map("user_id") @db.UnsignedInt
+  barangId     Int                   @map("barang_id") @db.UnsignedInt
+  stokFisik    Int                   @default(0) @map("stok_fisik")
+  keterangan   String?               @db.Text
+  status       StokOpnameInputStatus @default(pending)
+  reviewedBy   Int?                  @map("reviewed_by") @db.UnsignedInt
+  reviewedAt   DateTime?             @map("reviewed_at") @db.DateTime(0)
+  createdAt    DateTime?             @map("created_at") @db.DateTime(0)
+  updatedAt    DateTime?             @map("updated_at") @db.DateTime(0)
+  stokOpname   StokOpname            @relation(fields: [stokOpnameId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  user         User                  @relation("StokOpnameInputUser", fields: [userId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  barang       Barang                @relation(fields: [barangId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  reviewer     User?                 @relation("StokOpnameInputReviewer", fields: [reviewedBy], references: [id], onDelete: Cascade, onUpdate: Cascade)
+
+  @@index([stokOpnameId], map: "fk_user_input_opname")
+  @@index([userId], map: "fk_user_input_user")
+  @@index([barangId], map: "fk_user_input_barang")
+  @@index([reviewedBy], map: "fk_user_input_reviewer")
+  @@map("stok_opname_user_input")
+}
+
+
+enum ReturSupplierStatus {
+  pending
+  approved
+  rejected
+  canceled
+}
+
+enum KembaliBarang {
+  ya
+  tidak
+}
+
+model ReturSupplier {
+  id            Int                 @id @default(autoincrement()) @db.UnsignedInt
+  barangId      Int                 @map("barang_id") @db.UnsignedInt
+  jumlah        Int
+  alasan        String              @db.Text
+  tanggal       DateTime            @db.Date
+  userId        Int                 @map("user_id") @db.UnsignedInt
+  branchId      Int                 @map("branch_id") @db.UnsignedInt
+  status        ReturSupplierStatus @default(pending)
+  approvedBy    Int?                @map("approved_by")
+  approvedAt    DateTime?           @map("approved_at") @db.DateTime(0)
+  kembaliBarang KembaliBarang?      @map("kembali_barang")
+  qtyKembali    Int?                @default(0) @map("qty_kembali")
+  rejectReason  String?             @map("reject_reason") @db.Text
+  canceledBy    Int?                @map("canceled_by")
+  canceledAt    DateTime?           @map("canceled_at") @db.DateTime(0)
+  cancelReason  String?             @map("cancel_reason") @db.Text
+  createdAt     DateTime?           @map("created_at") @db.DateTime(0)
+  updatedAt     DateTime?           @map("updated_at") @db.DateTime(0)
+  barang        Barang              @relation(fields: [barangId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  user          User                @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  branch        Branch              @relation(fields: [branchId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+
+  @@index([barangId], map: "fk_retur_supplier_barang")
+  @@index([userId], map: "fk_retur_supplier_user")
+  @@index([branchId], map: "fk_retur_supplier_branch")
+  @@map("retur_supplier")
+}
+
+enum AlasanReturKonsumen {
+  rusak
+  salah_ukuran
+  salah_warna
+  tidak_suka
+  lainnya
+}
+
+enum ReturnStatusVerifikasi {
+  pending
+  disetujui
+  ditolak
+  dibatalkan
+}
+
+enum ReturnStatusBarang {
+  pending
+  dijual_kembali
+  rusak
+  ditukar
+}
+
+model ReturnOrder {
+  id               Int                    @id @default(autoincrement()) @db.UnsignedInt
+  branchId         Int                    @map("branch_id") @db.UnsignedInt
+  noRetur          String                 @map("no_retur") @db.VarChar(50)
+  tanggal          DateTime               @db.Date
+  customerName     String                 @map("customer_name") @db.VarChar(255)
+  customerPhone    String?                @map("customer_phone") @db.VarChar(20)
+  alasanRetur      AlasanReturKonsumen    @map("alasan_retur")
+  alasanLainnya    String?                @map("alasan_lainnya") @db.Text
+  statusVerifikasi ReturnStatusVerifikasi @default(pending) @map("status_verifikasi")
+  statusBarang     ReturnStatusBarang     @default(pending) @map("status_barang")
+  catatan          String?                @db.Text
+  verifiedBy       String?                @map("verified_by") @db.VarChar(255)
+  verifiedAt       DateTime?              @map("verified_at") @db.DateTime(0)
+  createdBy        Int?                   @map("created_by") @db.UnsignedInt
+  createdAt        DateTime               @map("created_at") @db.DateTime(0)
+  updatedAt        DateTime?              @map("updated_at") @db.DateTime(0)
+  details          ReturnDetail[]
+
+  @@index([branchId], map: "branch_id")
+  @@index([statusVerifikasi], map: "status_verifikasi")
+  @@map("returns")
+}
+
+model ReturnDetail {
+  id               Int         @id @default(autoincrement()) @db.UnsignedInt
+  returnId         Int         @map("return_id") @db.UnsignedInt
+  barangId         Int         @map("barang_id") @db.UnsignedInt
+  qtyReturn        Int         @map("qty_return") @db.UnsignedInt
+  hargaSatuan      Decimal     @default(0.00) @map("harga_satuan") @db.Decimal(15, 2)
+  subtotal         Decimal     @default(0.00) @db.Decimal(15, 2)
+  keterangan       String?     @db.Text
+  isExchange       Boolean     @default(false) @map("is_exchange")
+  exchangeBarangId Int?        @map("exchange_barang_id") @db.UnsignedInt
+  exchangeQty      Int         @default(0) @map("exchange_qty") @db.UnsignedInt
+  createdAt        DateTime    @map("created_at") @db.DateTime(0)
+  returnOrder      ReturnOrder @relation(fields: [returnId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  barang           Barang      @relation("ReturnBarang", fields: [barangId], references: [id])
+  exchangeBarang   Barang?     @relation("ReturnExchangeBarang", fields: [exchangeBarangId], references: [id], onDelete: SetNull, onUpdate: SetNull)
+
+  @@index([returnId], map: "return_id")
+  @@index([barangId], map: "barang_id")
+  @@index([exchangeBarangId], map: "return_details_exchange_barang_id_foreign")
+  @@map("return_details")
+}
+
+model Transfer {
+  id           Int              @id @default(autoincrement()) @db.UnsignedInt
+  branchAsal   Int              @map("branch_asal") @db.UnsignedInt
+  branchTujuan Int              @map("branch_tujuan") @db.UnsignedInt
+  userId       Int              @map("user_id") @db.UnsignedInt
+  createdAt    DateTime?        @map("created_at") @db.DateTime(0)
+  updatedAt    DateTime?        @map("updated_at") @db.DateTime(0)
+  asalBranch   Branch           @relation("TransferAsal", fields: [branchAsal], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  tujuanBranch Branch           @relation("TransferTujuan", fields: [branchTujuan], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  user         User             @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  details      TransferDetail[]
+
+  @@index([branchAsal], map: "transfer_branch_asal_foreign")
+  @@index([branchTujuan], map: "transfer_branch_tujuan_foreign")
+  @@index([userId], map: "transfer_user_id_foreign")
+  @@map("transfer")
+}
+
+model TransferDetail {
+  id         Int       @id @default(autoincrement()) @db.UnsignedInt
+  transferId Int       @map("transfer_id") @db.UnsignedInt
+  barangId   Int       @map("barang_id") @db.UnsignedInt
+  jumlah     Int       @default(0)
+  createdAt  DateTime? @map("created_at") @db.DateTime(0)
+  updatedAt  DateTime? @map("updated_at") @db.DateTime(0)
+  transfer   Transfer  @relation(fields: [transferId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  barang     Barang    @relation(fields: [barangId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+
+  @@index([transferId], map: "transfer_detail_transfer_id_foreign")
+  @@index([barangId], map: "transfer_detail_barang_id_foreign")
+  @@map("transfer_detail")
+}
+
+enum KeuanganJenis {
+  EDC
+  Transfer
+  Pengeluaran
+}
+
+enum LaporanKeuanganStatus {
+  draft
+  submitted
+  approved
+  revision
+}
+
+model MutasiBank {
+  id           Int        @id @default(autoincrement())
+  bank         String     @db.VarChar(100)
+  tanggal      DateTime   @db.Date
+  keterangan   String?    @db.Text
+  cabang       String?    @db.VarChar(50)
+  nominal      Decimal    @db.Decimal(15, 2)
+  jenis        String?    @db.VarChar(20)
+  saldo        Decimal?   @db.Decimal(15, 2)
+  namaPengirim String?    @map("nama_pengirim") @db.VarChar(255)
+  noRef        String?    @map("no_ref") @db.VarChar(100)
+  isMatched    Boolean?   @default(false) @map("is_matched")
+  matchedAt    DateTime?  @map("matched_at") @db.DateTime(0)
+  buktiId      Int?       @map("bukti_id")
+  createdAt    DateTime?  @default(now()) @map("created_at") @db.DateTime(0)
+  updatedAt    DateTime?  @updatedAt @map("updated_at") @db.DateTime(0)
+  deletedAt    DateTime?  @map("deleted_at") @db.DateTime(0)
+  keuangans    Keuangan[]
+
+  @@index([bank], map: "idx_bank")
+  @@index([tanggal], map: "idx_tanggal")
+  @@index([isMatched], map: "idx_is_matched")
+  @@index([buktiId], map: "idx_bukti_id")
+  @@map("mutasi_bank")
+}
+
+model Keuangan {
+  id           Int           @id @default(autoincrement()) @db.UnsignedInt
+  branchId     Int           @map("branch_id") @db.UnsignedInt
+  tanggal      DateTime      @db.Date
+  jenis        KeuanganJenis
+  sumber       String        @db.VarChar(200)
+  namaPengirim String?       @map("nama_pengirim") @db.VarChar(100)
+  subtotal     Decimal       @db.Decimal(15, 2)
+  keterangan   String?       @db.Text
+  fotoBukti    String?       @map("foto_bukti") @db.VarChar(255)
+  wooOrderId   Int?          @map("woo_order_id") @db.UnsignedInt
+  createdBy    Int?          @map("created_by") @db.UnsignedInt
+  status       String        @default("active") @db.VarChar(20)
+  isChecked    Boolean       @default(false) @map("is_checked")
+  checkedAt    DateTime?     @map("checked_at") @db.DateTime(0)
+  checkedBy    Int?          @map("checked_by") @db.UnsignedInt
+  mutasiBankId Int?          @map("mutasi_bank_id")
+  createdAt    DateTime?     @map("created_at") @db.DateTime(0)
+  updatedAt    DateTime?     @map("updated_at") @db.DateTime(0)
+  branch       Branch        @relation(fields: [branchId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  creator      User?         @relation(fields: [createdBy], references: [id], onDelete: SetNull, onUpdate: SetNull)
+  mutasiBank   MutasiBank?   @relation(fields: [mutasiBankId], references: [id], onDelete: SetNull)
+
+  @@index([branchId, tanggal], map: "branch_id_tanggal")
+  @@index([jenis], map: "jenis")
+  @@index([createdBy], map: "created_by")
+  @@index([mutasiBankId], map: "fk_keuangan_mutasi_bank")
+  @@map("keuangan")
+}
+
+model LaporanKeuangan {
+  id              Int                   @id @default(autoincrement()) @db.UnsignedInt
+  branchId        Int                   @map("branch_id") @db.UnsignedInt
+  tanggal         DateTime              @db.Date
+  penjualanWeb    Decimal               @default(0.00) @map("penjualan_web") @db.Decimal(15, 2)
+  marketplace     Decimal               @default(0.00) @db.Decimal(15, 2)
+  edcTransfer     Decimal               @default(0.00) @map("edc_transfer") @db.Decimal(15, 2)
+  diskon          Decimal               @default(0.00) @db.Decimal(15, 2)
+  returKonsumen   Decimal?              @default(0.00) @map("retur_konsumen") @db.Decimal(15, 2)
+  uangFisik       Decimal               @default(0.00) @map("uang_fisik") @db.Decimal(15, 2)
+  pengeluaran     Decimal               @default(0.00) @db.Decimal(15, 2)
+  setoran         Decimal               @default(0.00) @db.Decimal(15, 2)
+  bankId          Int?                  @map("bank_id") @db.UnsignedInt
+  linkBukti       String?               @map("link_bukti") @db.Text
+  fotoBukti       String?               @map("foto_bukti") @db.VarChar(255)
+  status          LaporanKeuanganStatus @default(draft)
+  keteranganRevisi String?              @map("keterangan_revisi") @db.Text
+  createdBy       Int?                  @map("created_by") @db.UnsignedInt
+  verifiedBy      Int?                  @map("verified_by") @db.UnsignedInt
+  verifiedAt      DateTime?             @map("verified_at") @db.DateTime(0)
+  createdAt       DateTime?             @map("created_at") @db.DateTime(0)
+  updatedAt       DateTime?             @map("updated_at") @db.DateTime(0)
+  branch          Branch                @relation(fields: [branchId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  bank            Bank?                 @relation(fields: [bankId], references: [id], onDelete: SetNull, onUpdate: Cascade)
+  creator         User?                 @relation("LaporanCreatedBy", fields: [createdBy], references: [id], onDelete: SetNull, onUpdate: SetNull)
+  verifier        User?                 @relation("LaporanVerifiedBy", fields: [verifiedBy], references: [id], onDelete: SetNull, onUpdate: SetNull)
+
+  @@unique([branchId, tanggal], map: "branch_id_tanggal")
+  @@index([status], map: "status")
+  @@index([createdBy], map: "created_by")
+  @@index([verifiedBy], map: "verified_by")
+  @@index([bankId], map: "idx_bank_id")
+  @@map("laporan_keuangan")
+}
+
+model PengeluaranJenis {
+  id        Int       @id @default(autoincrement()) @db.UnsignedInt
+  namaJenis String    @map("nama_jenis") @db.VarChar(100)
+  deskripsi String?   @db.Text
+  status    Boolean   @default(true)
+  createdAt DateTime? @map("created_at") @db.DateTime(0)
+  updatedAt DateTime? @map("updated_at") @db.DateTime(0)
+
+  @@index([status], map: "status")
+  @@map("pengeluaran_jenis")
+}
+
+model CashInTransaction {
+  id          Int       @id @default(autoincrement()) @db.UnsignedInt
+  branchId    Int       @map("branch_id") @db.UnsignedInt
+  tanggal     DateTime  @db.Date
+  bankId      Int       @map("bank_id") @db.UnsignedInt
+  bankJenisId Int       @map("bank_jenis_id") @db.UnsignedInt
+  jumlah      Decimal   @default(0.00) @db.Decimal(15, 2)
+  keterangan  String?   @db.Text
+  createdBy   Int?      @map("created_by") @db.UnsignedInt
+  createdAt   DateTime? @map("created_at") @db.DateTime(0)
+  updatedAt   DateTime? @map("updated_at") @db.DateTime(0)
+
+  @@index([branchId], map: "branch_id")
+  @@index([bankId], map: "bank_id")
+  @@index([bankJenisId], map: "bank_jenis_id")
+  @@index([tanggal], map: "tanggal")
+  @@map("cash_in_transactions")
+}
+
+model CashOutTransaction {
+  id           Int       @id @default(autoincrement())
+  tanggal      DateTime  @db.Date
+  branchId     Int       @default(1) @map("branch_id")
+  bankId       Int?      @map("bank_id")
+  bankJenisId  Int?      @map("bank_jenis_id")
+  bankTujuanId Int?      @map("bank_tujuan_id")
+  keterangan   String    @db.VarChar(255)
+  jumlah       Decimal   @default(0.00) @db.Decimal(15, 2)
+  kategori     String?   @db.VarChar(100)
+  createdBy    Int?      @map("created_by")
+  createdAt    DateTime? @default(now()) @map("created_at") @db.DateTime(0)
+  updatedAt    DateTime? @updatedAt @map("updated_at") @db.DateTime(0)
+
+  @@index([tanggal], map: "idx_tanggal")
+  @@index([branchId], map: "idx_branch")
+  @@index([bankId], map: "idx_bank_id")
+  @@index([bankJenisId], map: "idx_bank_jenis_id")
+  @@index([bankTujuanId], map: "idx_bank_tujuan")
+  @@map("cash_out_transactions")
+}
+
+model Pemasukan {
+  id         Int       @id @default(autoincrement())
+  tanggal    DateTime  @db.Date
+  branchId   Int       @default(1) @map("branch_id")
+  keterangan String    @db.VarChar(255)
+  jumlah     Decimal   @default(0.00) @db.Decimal(15, 2)
+  kategori   String?   @db.VarChar(100)
+  createdBy  Int?      @map("created_by")
+  createdAt  DateTime? @default(now()) @map("created_at") @db.DateTime(0)
+  updatedAt  DateTime? @updatedAt @map("updated_at") @db.DateTime(0)
+
+  @@index([tanggal], map: "idx_tanggal")
+  @@index([branchId], map: "idx_branch")
+  @@map("pemasukan")
+}
+
+model AkumulasiKeuangan {
+  id                    Int       @id @default(autoincrement())
+  tanggal               DateTime  @db.Date
+  branchId              Int       @default(1) @map("branch_id")
+  uangAwal              Decimal   @default(0.00) @map("uang_awal") @db.Decimal(15, 2)
+  isUangAwalManual      Boolean   @default(false) @map("is_uang_awal_manual")
+  pembelian             Decimal   @default(0.00) @db.Decimal(15, 2)
+  penjualanMarketplace  Decimal   @default(0.00) @map("penjualan_marketplace") @db.Decimal(15, 2)
+  penjualanBank         Decimal?  @default(0.00) @map("penjualan_bank") @db.Decimal(15, 2)
+  penjualanNonbank      Decimal?  @default(0.00) @map("penjualan_nonbank") @db.Decimal(15, 2)
+  penjualanEdcTransfer  Decimal   @default(0.00) @map("penjualan_edc_transfer") @db.Decimal(15, 2)
+  cashIn                Decimal   @default(0.00) @map("cash_in") @db.Decimal(15, 2)
+  cashOut               Decimal   @default(0.00) @map("cash_out") @db.Decimal(15, 2)
+  pengeluaran           Decimal   @default(0.00) @map("pengeluaran") @db.Decimal(15, 2)
+  returKonsumen         Decimal   @default(0.00) @map("retur_konsumen") @db.Decimal(15, 2)
+  returSupplier         Decimal   @default(0.00) @map("retur_supplier") @db.Decimal(15, 2)
+  pemasukan             Decimal   @default(0.00) @db.Decimal(15, 2)
+  uangAkhir             Decimal   @default(0.00) @map("uang_akhir") @db.Decimal(15, 2)
+  createdAt             DateTime? @default(now()) @map("created_at") @db.DateTime(0)
+  updatedAt             DateTime? @updatedAt @map("updated_at") @db.DateTime(0)
+
+  @@unique([tanggal, branchId], map: "unique_tanggal_branch")
+  @@index([tanggal], map: "idx_tanggal")
+  @@index([branchId], map: "idx_branch")
+  @@map("akumulasi_keuangan")
+}
