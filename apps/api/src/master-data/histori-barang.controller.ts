@@ -176,6 +176,30 @@ export class HistoriBarangController {
           AND b.hidden = 0
           AND DATE(so.tanggal) BETWEEN ? AND ?
         GROUP BY DATE(so.tanggal)
+
+        UNION ALL
+
+        SELECT
+          DATE(bl.created_at) AS tanggal_transaksi,
+          0 AS pembelian_qty,
+          0 AS pembelian_nilai,
+          0 AS penjualan_qty,
+          0 AS penjualan_nilai,
+          0 AS barang_masuk_qty,
+          0 AS barang_masuk_nilai,
+          0 AS barang_keluar_qty,
+          0 AS barang_keluar_nilai,
+          SUM(bl.stok_akhir - bl.stok_awal) AS penyesuaian_qty,
+          SUM((bl.stok_akhir - bl.stok_awal) * b.harga_jual) AS penyesuaian_nilai
+        FROM barang_log bl
+        INNER JOIN barang b ON bl.barang_id = b.id
+        WHERE bl.aksi = 'edit_barang'
+          AND bl.stok_akhir != bl.stok_awal
+          AND b.branch_id = ?
+          AND b.hidden = 0
+          AND bl.created_at IS NOT NULL
+          AND DATE(bl.created_at) BETWEEN ? AND ?
+        GROUP BY DATE(bl.created_at)
       ) AS combined
       GROUP BY tanggal_transaksi
       ORDER BY tanggal_transaksi DESC
@@ -184,6 +208,7 @@ export class HistoriBarangController {
     const [rawRows, qtyRes, nilaiRes] = await Promise.all([
       this.prisma.$queryRawUnsafe<DailyMovementRaw[]>(
         query,
+        branchId, startDate, endDate,
         branchId, startDate, endDate,
         branchId, startDate, endDate,
         branchId, startDate, endDate,
@@ -436,6 +461,34 @@ export class HistoriBarangController {
           AND DATE(so.tanggal) = ?
           AND b.hidden = 0
         GROUP BY b.id, b.nama, b.sku, b.stok, b.harga_jual
+
+        UNION ALL
+
+        SELECT
+          b.id AS barang_id,
+          b.nama AS barang_nama,
+          b.sku,
+          b.stok AS stok_saat_ini,
+          b.harga_jual,
+          0 AS pembelian,
+          0 AS penjualan,
+          0 AS barang_masuk,
+          0 AS barang_keluar,
+          SUM(bl.stok_akhir - bl.stok_awal) AS penyesuaian,
+          0 AS nilai_pembelian,
+          0 AS nilai_penjualan,
+          0 AS nilai_barang_masuk,
+          0 AS nilai_barang_keluar,
+          SUM((bl.stok_akhir - bl.stok_awal) * b.harga_jual) AS nilai_penyesuaian
+        FROM barang_log bl
+        INNER JOIN barang b ON bl.barang_id = b.id
+        WHERE bl.aksi = 'edit_barang'
+          AND bl.stok_akhir != bl.stok_awal
+          AND b.branch_id = ?
+          AND bl.created_at IS NOT NULL
+          AND DATE(bl.created_at) = ?
+          AND b.hidden = 0
+        GROUP BY b.id, b.nama, b.sku, b.stok, b.harga_jual
       ) AS combined
       GROUP BY barang_id, barang_nama, sku, stok_saat_ini, harga_jual
       ORDER BY barang_nama ASC
@@ -443,6 +496,7 @@ export class HistoriBarangController {
 
     const rows = await this.prisma.$queryRawUnsafe<DetailBarangRaw[]>(
       query,
+      bId, tanggal,
       bId, tanggal,
       bId, tanggal,
       bId, tanggal,
